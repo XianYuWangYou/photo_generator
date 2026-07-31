@@ -1,46 +1,25 @@
 import os
 import exifread
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-import tkinter as tk
-from tkinter import filedialog
-
-def select_input_source():
-    """弹出对话框让用户选择输入源"""
-    root = tk.Tk()
-    root.withdraw() # 隐藏主窗口
-    
-    choice = input("请选择输入方式 (1: 选择图片文件, 2: 选择文件夹): ").strip()
-    if choice == '1':
-        # 允许选择多个图片文件
-        file_paths = filedialog.askopenfilenames(
-            title="选择需要修改的图片",
-            filetypes=[("Image Files", "*.jpg *.jpeg *.png")]
-        )
-        root.destroy()
-        return list(file_paths) if file_paths else []
-    else:
-        # 选择文件夹
-        folder_path = filedialog.askdirectory(title="选择图片所在文件夹")
-        root.destroy()
-        return folder_path
-
 
 # ====================== 配置区 ======================
 INPUT_DIR = "./input"
 OUTPUT_DIR = "./output"
-AVATAR_PATH = "./data/logo.png"  # 请将作者头像放在此路径
-# FONT_BOLD_PATH = r"./data/simhei.ttf"
-FONT_NORMAL_PATH = r"./data/wzr.ttf"
-BRAND_LOGO_DIR = "./data/logos"  # 品牌logo路径
+AVATAR_PATH = "./data/logo.png"
+FONT_NORMAL_PATH = "./data/wzr.ttf"
+BRAND_LOGO_DIR = "./data/logos"
 
 def get_brand_logo_path(make):
-    """根据品牌名称获取对应的logo路径"""
+    """根据品牌名称获取对应的logo路径，如果不存在则返回品牌名称"""
     if not make:
         return None
     # 将品牌名转换为小写并移除空格
     brand_name = make.lower().replace(" ", "")
     logo_path = os.path.join(BRAND_LOGO_DIR, f"{brand_name}.png")
-    return logo_path if os.path.exists(logo_path) else None
+    # 如果logo文件存在，返回路径对象；否则返回品牌名称
+    if os.path.exists(logo_path):
+        return logo_path  # 返回路径字符串
+    return make  # 返回品牌名称字符串
 
 def get_exif_param(img_path):
     """读取EXIF：光圈、快门、ISO、相机型号、地点、时间"""
@@ -170,27 +149,31 @@ def process_photo(img_path, save_path):
     # 6. 计算中间文字顶部位置
     text_y = avatar_y
 
-        # 获取并加载品牌logo
-    brand_logo_path = get_brand_logo_path(exif.get("make", ""))
-    
-    # 1. 初始化品牌logo坐标默认值（无品牌logo时与型号文本对齐）
+    # 获取品牌logo路径或品牌名称
+    brand_info = get_brand_logo_path(exif.get("make", ""))
+
+    # 初始化变量
     brand_logo_x = avatar_x + avatar_size + avatar_size // 3
     brand_logo_y = avatar_y
     target_height = 0
-    
-    if brand_logo_path:
-        brand_logo = Image.open(brand_logo_path).convert("RGBA")
-        # 设置目标高度与头像一致
-        target_height = avatar_size
-        # 保持原始比例计算宽度
-        width_ratio = target_height / brand_logo.height
-        target_width = int(brand_logo.width * width_ratio)
-        brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
-        
-        # 2. 存在品牌logo时，更新坐标
-        brand_logo_x = avatar_x + avatar_size + avatar_size // 3
-        brand_logo_y = avatar_y  # 与顶部对齐
-        canvas.paste(brand_logo, (brand_logo_x, brand_logo_y), brand_logo)
+
+    if brand_info:
+    # 判断是否是有效的logo路径（文件存在）
+        if isinstance(brand_info, str) and os.path.exists(brand_info):
+            # 加载并绘制logo图片
+            brand_logo = Image.open(brand_info).convert("RGBA")
+            target_height = avatar_size
+            width_ratio = target_height / brand_logo.height
+            target_width = int(brand_logo.width * width_ratio)
+            brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
+            canvas.paste(brand_logo, (brand_logo_x, brand_logo_y), brand_logo)
+        else:
+            # 绘制品牌名称文字
+            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 35)
+            bbox = draw.textbbox((0, 0), brand_info, font=font)
+            text_height = bbox[3] - bbox[1]
+            draw.text((brand_logo_x, brand_logo_y), brand_info, font=font, fill=(80,80,80))
+            target_height = text_height
 
     # 3. 移除原本硬编码的坐标赋值，直接使用动态变量
     model_x = brand_logo_x
@@ -258,34 +241,40 @@ def process_photo(img_path, save_path):
 # 删除 select_output_dir 函数，不再需要
 
 def batch_process():
-    # 1. 获取用户选择的输入源
-    input_source = select_input_source()
-    if not input_source:
-        print("❌ 未选择任何输入源，程序退出。")
+    # 1. 使用默认输入目录
+    input_dir = INPUT_DIR
+    if not os.path.exists(input_dir):
+        print(f"❌ 输入目录不存在：{input_dir}")
         return
-
+    
     # 2. 使用默认输出目录
     output_dir = OUTPUT_DIR
     os.makedirs(output_dir, exist_ok=True)
     
     # 3. 处理文件列表
     files_to_process = []
-    if isinstance(input_source, list):
-        # 用户选择的是多个文件
-        files_to_process = input_source
-    else:
-        # 用户选择的是文件夹，遍历获取图片
-        for name in os.listdir(input_source):
-            ext = name.lower().split(".")[-1]
-            if ext in ("jpg", "jpeg", "png"):
-                files_to_process.append(os.path.join(input_source, name))
+    for name in os.listdir(input_dir):
+        ext = name.lower().split(".")[-1]
+        if ext in ("jpg", "jpeg", "png"):
+            files_to_process.append(os.path.join(input_dir, name))
     
     # 4. 批量处理
+    if not files_to_process:
+        print(f"❌ 输入目录中没有找到图片文件：{input_dir}")
+        return
+        
     for in_path in files_to_process:
         name = os.path.basename(in_path)
         out_path = os.path.join(output_dir, name)
         process_photo(in_path, out_path)
 
 
+
 if __name__ == "__main__":
+    # 确保必要的目录存在
+    os.makedirs(INPUT_DIR, exist_ok=True)
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
+    
+    # 直接执行批量处理
     batch_process()
