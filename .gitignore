@@ -4,11 +4,16 @@
 # VS Code 配置
 .vscode/
 
-# 输入输出目录
+# 各种目录
 input/
 output/
+build/
+dist/
 
 # Python 缓存
 __pycache__/
 *.py[cod]
 *$py.class
+
+# 其他
+PhotoGenerator.spec
