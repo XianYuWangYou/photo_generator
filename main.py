@@ -8,6 +8,16 @@ OUTPUT_DIR = "./output"
 AVATAR_PATH = "./data/logo.png"  # 请将作者头像放在此路径
 FONT_BOLD_PATH = r"./data/simhei.ttf"
 FONT_NORMAL_PATH = r"./data/simhei.ttf"
+BRAND_LOGO_DIR = "./data/logos"  # 品牌logo路径
+
+def get_brand_logo_path(make):
+    """根据品牌名称获取对应的logo路径"""
+    if not make:
+        return None
+    # 将品牌名转换为小写并移除空格
+    brand_name = make.lower().replace(" ", "")
+    logo_path = os.path.join(BRAND_LOGO_DIR, f"{brand_name}.png")
+    return logo_path if os.path.exists(logo_path) else None
 
 def get_exif_param(img_path):
     """读取EXIF：光圈、快门、ISO、相机型号、地点、时间"""
@@ -24,6 +34,9 @@ def get_exif_param(img_path):
     
     make = str(tags.get("Image Make", ""))
     model = str(tags.get("Image Model", ""))
+
+    # 在返回的字典中添加 make 信息
+    info["make"] = make
     
     if make and model:
         if make.lower() not in model.lower():
@@ -82,8 +95,6 @@ def get_exif_param(img_path):
     
     return info
 
-
-
 def process_photo(img_path, save_path):
     # 1. 打开原图并获取尺寸
     origin = Image.open(img_path).convert("RGBA")
@@ -122,21 +133,39 @@ def process_photo(img_path, save_path):
     text_y = h + pad_side + (pad_bottom // 2) - (base_size // 40) // 2
     
     # 7. 左侧：头像 + 机器型号
+    # 加载并处理原有logo
     avatar = Image.open(AVATAR_PATH).convert("RGBA")
     avatar_size = base_size // 25
     avatar = avatar.resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
-    
     avatar_x = pad_side
     avatar_y = h + pad_side + (pad_bottom // 2) - avatar_size // 2
     canvas.paste(avatar, (avatar_x, avatar_y), avatar)
+
+    # 获取并加载品牌logo
+    brand_logo_path = get_brand_logo_path(exif.get("make", ""))
+    if brand_logo_path:
+        brand_logo = Image.open(brand_logo_path).convert("RGBA")
+        # 设置目标高度与头像一致
+        target_height = avatar_size
+        # 保持原始比例计算宽度
+        width_ratio = target_height / brand_logo.height
+        target_width = int(brand_logo.width * width_ratio)
+        brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
+        # 计算位置
+        brand_logo_x = avatar_x + avatar_size + avatar_size // 3
+        brand_logo_y = avatar_y  # 与顶部对齐
+        canvas.paste(brand_logo, (brand_logo_x, brand_logo_y), brand_logo)
+        model_x = brand_logo_x + target_width + target_width // 3
+    else:
+        model_x = avatar_x + avatar_size + avatar_size // 3
+
+
     
-    model_x = avatar_x + avatar_size + avatar_size // 3
-    draw.text((model_x, text_y), model_text, font=font, fill=(0, 0, 0))
+    # 绘制型号文本
+    draw.text((model_x, text_y), model_text, font=font, fill=(0,0,0))
     
-    # 8. 中间：三要素（居中显示）
-    param_bbox = draw.textbbox((0, 0), param_text, font=font)
-    param_width = param_bbox[2] - param_bbox[0]
-    param_x = canvas_w // 2 - param_width // 2
+    # 8. 绘制参数文本
+    param_x = model_x + draw.textlength(model_text, font=font) + 10
     draw.text((param_x, text_y), param_text, font=font, fill=(0,0,0))
     
     # 9. 右侧：时间信息
@@ -149,8 +178,6 @@ def process_photo(img_path, save_path):
     # 10. 保存
     canvas.convert("RGB").save(save_path, quality=96)
     print(f"✅ 已生成：{os.path.basename(save_path)}")
-
-
 
 def batch_process():
     os.makedirs(INPUT_DIR, exist_ok=True)
