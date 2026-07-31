@@ -24,13 +24,6 @@ def select_input_source():
         root.destroy()
         return folder_path
 
-def select_output_dir():
-    """弹出对话框让用户选择保存位置"""
-    root = tk.Tk()
-    root.withdraw()
-    folder_path = filedialog.askdirectory(title="选择自定义保存位置")
-    root.destroy()
-    return folder_path
 
 # ====================== 配置区 ======================
 INPUT_DIR = "./input"
@@ -262,6 +255,8 @@ def process_photo(img_path, save_path):
     canvas.convert("RGB").save(save_path, quality=96)
     print(f"✅ 已生成：{os.path.basename(save_path)}")
 
+# 删除 select_output_dir 函数，不再需要
+
 def batch_process():
     # 1. 获取用户选择的输入源
     input_source = select_input_source()
@@ -269,12 +264,8 @@ def batch_process():
         print("❌ 未选择任何输入源，程序退出。")
         return
 
-    # 2. 获取用户选择的保存位置
-    output_dir = select_output_dir()
-    if not output_dir:
-        print("❌ 未选择保存位置，程序退出。")
-        return
-    
+    # 2. 使用默认输出目录
+    output_dir = OUTPUT_DIR
     os.makedirs(output_dir, exist_ok=True)
     
     # 3. 处理文件列表
