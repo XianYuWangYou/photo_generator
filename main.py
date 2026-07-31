@@ -189,22 +189,28 @@ def process_photo(img_path, save_path):
     aperture_text = f"{exif['aperture']}"
     shutter_text = f"{exif['shutter']}"
 
-    # 组合成单行文本，用空格分隔
-    param_text = f"{iso_text} {aperture_text} {shutter_text}"
+    # 只有当三个参数都有效时才显示
+    if (exif['iso'] != "ISO0" and 
+        exif['aperture'] != "f/0" and 
+        exif['shutter'] != "0s"):
+        
+        # 组合成单行文本，用空格分隔
+        param_text = f"{iso_text} {aperture_text} {shutter_text}"
 
-    # 1. 先使用更大的字体
-    font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
+        # 1. 先使用更大的字体
+        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
 
-    # 2. 使用新字体计算组合文本的实际渲染边界
-    bbox = draw.textbbox((0, 0), param_text, font=font)
-    actual_width = bbox[2] - bbox[0]
-    actual_x_offset = bbox[0]  # 修正某些字体的左侧偏移
+        # 2. 使用新字体计算组合文本的实际渲染边界
+        bbox = draw.textbbox((0, 0), param_text, font=font)
+        actual_width = bbox[2] - bbox[0]
+        actual_x_offset = bbox[0]  # 修正某些字体的左侧偏移
 
-    # 3. 计算x坐标，使文本精准水平居中
-    x = (canvas_w - actual_width) // 2 - actual_x_offset
+        # 3. 计算x坐标，使文本精准水平居中
+        x = (canvas_w - actual_width) // 2 - actual_x_offset
 
-    # 绘制单行文本
-    draw.text((x, text_y), param_text, font=font, fill=(0,0,0))
+        # 绘制单行文本
+        draw.text((x, text_y), param_text, font=font, fill=(0,0,0))
+
 
 
     
