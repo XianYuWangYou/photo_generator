@@ -6,20 +6,42 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 INPUT_DIR = "./input"
 OUTPUT_DIR = "./output"
 AVATAR_PATH = "./data/logo.png"
-FONT_NORMAL_PATH = "./data/wzr.ttf"
+FONT_NORMAL_PATH = "./data/ZhuoTeZiYouTi.otf"
 BRAND_LOGO_DIR = "./data/logos"
+TIME_FONT_SIZE_RATIO = 30  # 时间字体大小比例（可调整）
+
 
 def get_brand_logo_path(make):
     """根据品牌名称获取对应的logo路径，如果不存在则返回品牌名称"""
     if not make:
         return None
-    # 将品牌名转换为小写并移除空格
-    brand_name = make.lower().replace(" ", "")
+    
+    # 品牌名称映射表
+    brand_map = {
+        "nikon corporation": "nikon",
+        "canon inc.": "canon",
+        "sony corporation": "sony",
+        # 可以继续添加其他品牌的映射
+    }
+    
+    # 将品牌名转换为小写
+    make_lower = make.lower()
+    
+    # 检查映射表
+    for full_name, short_name in brand_map.items():
+        if full_name in make_lower:
+            brand_name = short_name
+            break
+    else:
+        # 如果没有匹配到，使用原始处理方式
+        brand_name = make_lower.replace(" ", "")
+    
     logo_path = os.path.join(BRAND_LOGO_DIR, f"{brand_name}.png")
-    # 如果logo文件存在，返回路径对象；否则返回品牌名称
+    
     if os.path.exists(logo_path):
-        return logo_path  # 返回路径字符串
-    return make  # 返回品牌名称字符串
+        return logo_path
+    return make
+
 
 def get_exif_param(img_path):
     """读取EXIF：光圈、快门、ISO、相机型号、地点、时间"""
@@ -140,10 +162,10 @@ def process_photo(img_path, save_path):
     # 7. 左侧：头像 + 机器型号
     # 加载并处理原有logo
     avatar = Image.open(AVATAR_PATH).convert("RGBA")
-    avatar_size = base_size // 25
+    avatar_size = base_size // 13 # 头像大小
     avatar = avatar.resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
     avatar_x = pad_side
-    avatar_y = h + pad_side + (pad_bottom // 3) - avatar_size // 2
+    avatar_y = h + pad_side + (pad_bottom // 2) - avatar_size // 2
     canvas.paste(avatar, (avatar_x, avatar_y), avatar)
 
     # 6. 计算中间文字顶部位置
@@ -162,7 +184,7 @@ def process_photo(img_path, save_path):
         if isinstance(brand_info, str) and os.path.exists(brand_info):
             # 加载并绘制logo图片
             brand_logo = Image.open(brand_info).convert("RGBA")
-            target_height = avatar_size
+            target_height = avatar_size // 2 # 品牌logo大小
             width_ratio = target_height / brand_logo.height
             target_width = int(brand_logo.width * width_ratio)
             brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
@@ -177,11 +199,9 @@ def process_photo(img_path, save_path):
 
     # 3. 移除原本硬编码的坐标赋值，直接使用动态变量
     model_x = brand_logo_x
-    model_y = brand_logo_y + target_height + 5  # 在品牌logo下方5像素处
 
     # 绘制型号文本
-    draw.text((model_x, avatar_y + avatar_size + 10), model_text, font=font, fill=(80,80,80))
-
+    draw.text((model_x, avatar_y + avatar_size // 2 + 30), model_text, font=font, fill=(80,80,80))
 
     # 绘制参数文本（单行）
     # 分别获取ISO、光圈和快门的文本
@@ -198,7 +218,7 @@ def process_photo(img_path, save_path):
         param_text = f"{iso_text} {aperture_text} {shutter_text}"
 
         # 1. 先使用更大的字体
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
+        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 20)
 
         # 2. 使用新字体计算组合文本的实际渲染边界
         bbox = draw.textbbox((0, 0), param_text, font=font)
@@ -208,20 +228,21 @@ def process_photo(img_path, save_path):
         # 3. 计算x坐标，使文本精准水平居中
         x = (canvas_w - actual_width) // 2 - actual_x_offset
 
+        # 4. 计算y坐标，并添加向下偏移
+        y = text_y + (base_size // 40)  # 向下偏移
+
         # 绘制单行文本
-        draw.text((x, text_y), param_text, font=font, fill=(0,0,0))
+        draw.text((x, y), param_text, font=font, fill=(0,0,0))
 
-
-
-    
+   
     # 9. 右侧：时间信息
     if datetime_text:
         # 将日期时间拆分成日期和时间两行
         date_part = datetime_text.split()[0]  # 获取日期部分
         time_part = datetime_text.split()[1]  # 获取时间部分
         
-        # 使用相同的字体
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 35)
+        # 使用配置的字体大小
+        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // TIME_FONT_SIZE_RATIO)
         
         # 计算日期文本的宽度和位置
         date_bbox = draw.textbbox((0, 0), date_part, font=font)
@@ -233,12 +254,11 @@ def process_photo(img_path, save_path):
         time_bbox = draw.textbbox((0, 0), time_part, font=font)
         time_width = time_bbox[2] - time_bbox[0]
         time_x = canvas_w - pad_side - time_width
-        time_y = text_y + (base_size // 35)  # 向下移动一个字体大小的距离
+        time_y = text_y + (base_size // TIME_FONT_SIZE_RATIO)  # 使用相同的字体大小比例
         
         # 分别绘制日期和时间
-        draw.text((date_x, date_y), date_part, font=font, fill=(0,0,0))
-        draw.text((time_x, time_y), time_part, font=font, fill=(0,0,0))
-
+        draw.text((date_x, date_y), date_part, font=font, fill=(80,80,80))
+        draw.text((time_x, time_y), time_part, font=font, fill=(80,80,80))
 
     # 10. 保存
     canvas.convert("RGB").save(save_path, quality=96)
