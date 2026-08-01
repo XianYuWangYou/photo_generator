@@ -17,4 +17,5 @@ __pycache__/
 
 # 其他
 PhotoGenerator.spec
+main.spec
 config.json

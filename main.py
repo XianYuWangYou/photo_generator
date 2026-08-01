@@ -9,16 +9,40 @@ import subprocess
 import json
 from pathlib import Path
 
+def get_base_path():
+    """获取程序运行的根目录（兼容开发环境和打包后的环境）"""
+    if getattr(sys, 'frozen', False):
+        # 打包后的环境
+        # sys.executable 是 exe 文件的完整路径
+        # os.path.dirname(...) 获取 exe 所在的文件夹路径（即根目录）
+        root_dir = os.path.dirname(sys.executable)
+        
+        # PyInstaller 6.0+ 默认将资源放入 _internal 文件夹
+        # 我们需要检查 _internal 文件夹是否存在，如果存在，则将基础路径指向它
+        internal_dir = os.path.join(root_dir, "_internal")
+        if os.path.exists(internal_dir):
+            return internal_dir
+        
+        return root_dir
+    else:
+        # 开发环境：__file__ 是当前脚本的完整路径
+        # os.path.dirname(...) 获取脚本所在文件夹路径
+        return os.path.dirname(os.path.abspath(__file__))
+
+
+# 获取根目录
+BASE_DIR = get_base_path()
 
 # ====================== 配置区 ======================
-INPUT_DIR = "./input"
-OUTPUT_DIR = "./output"
-AVATAR_PATH = "./data/logo.png"
-FONT_NORMAL_PATH = "./data/ZhuoTeZiYouTi.otf"
-BRAND_LOGO_DIR = "./data/logos"
+INPUT_DIR = os.path.join(BASE_DIR, "input")
+OUTPUT_DIR = os.path.join(BASE_DIR, "output")
+FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data", "ZhuoTeZiYouTi.otf")
+AVATAR_PATH = os.path.join(BASE_DIR, "data", "logo.png")
+BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = "config.json"
 TIME_FONT_SIZE_RATIO = 30  # 时间字体大小比例（可调整）
 MODEL_FONT_SIZE_RATIO = 30  # 型号字体大小比例（可调整）
+
 
 class IconButton(tk.Button):
     def __init__(self, parent, icon_path, size=(24, 24), **kwargs):
@@ -57,7 +81,7 @@ def create_gui():
     
     # 创建主窗口
     root = tk.Tk()
-    root.title("照片处理工具")
+    root.title("一键水印工具 By:咸鱼网友@52pojie.cn")
     root.geometry("350x500")
     
     # 创建主框架
@@ -73,8 +97,9 @@ def create_gui():
     control_frame.grid_columnconfigure(3, weight=1)
     
     # 图标路径
-    browse_icon = "./data/ico/browse.png"
-    open_icon = "./data/ico/open.png"
+    browse_icon = os.path.join(BASE_DIR, "data", "ico", "browse.png")
+    open_icon = os.path.join(BASE_DIR, "data", "ico", "open.png")
+
     
     # 第一行：源路径
     tk.Label(control_frame, text="图片源路径:").grid(row=0, column=0, sticky="w", pady=5)
