@@ -1,6 +1,14 @@
 import os
 import exifread
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import tkinter as tk
+from tkinter import filedialog, scrolledtext
+import threading
+import sys
+import subprocess
+import json
+from pathlib import Path
+
 
 # ====================== 配置区 ======================
 INPUT_DIR = "./input"
@@ -8,7 +16,154 @@ OUTPUT_DIR = "./output"
 AVATAR_PATH = "./data/logo.png"
 FONT_NORMAL_PATH = "./data/ZhuoTeZiYouTi.otf"
 BRAND_LOGO_DIR = "./data/logos"
+CONFIG_FILE = "config.json"
 TIME_FONT_SIZE_RATIO = 30  # 时间字体大小比例（可调整）
+MODEL_FONT_SIZE_RATIO = 30  # 型号字体大小比例（可调整）
+
+def load_config():
+    """加载配置文件"""
+    if os.path.exists(CONFIG_FILE):
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return {
+        "input_dir": INPUT_DIR,
+        "output_dir": OUTPUT_DIR
+    }
+
+def save_config(config):
+    """保存配置到文件"""
+    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+        json.dump(config, f, indent=4)
+
+def create_gui():
+    # 加载配置
+    config = load_config()
+    
+    # 创建主窗口
+    root = tk.Tk()
+    root.title("照片处理工具")
+    root.geometry("350x500")
+    
+    # 创建主框架
+    main_frame = tk.Frame(root)
+    main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+    
+    # 上方控制区（占1/4高度）
+    control_frame = tk.Frame(main_frame)
+    control_frame.pack(fill=tk.X, pady=(0, 10))
+    control_frame.grid_columnconfigure(0, weight=1)  # 配置列权重
+    control_frame.grid_columnconfigure(1, weight=3)  # 输入框列占用更多空间
+    
+    # 第一行：源路径
+    tk.Label(control_frame, text="图片源路径:").grid(row=0, column=0, sticky="w", pady=5)
+    source_path = tk.StringVar(value=config["input_dir"])
+    source_entry = tk.Entry(control_frame, textvariable=source_path, width=35)
+    source_entry.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
+    tk.Button(control_frame, text="浏览", width=8, 
+              command=lambda: browse_directory(source_path)).grid(row=1, column=0, padx=5, pady=5, sticky="ew")
+    tk.Button(control_frame, text="打开", width=8, 
+              command=lambda: open_directory(source_path.get(), log_text)).grid(row=1, column=1, padx=5, pady=5, sticky="ew")
+
+    # 第二行：输出路径
+    tk.Label(control_frame, text="处理后路径:").grid(row=2, column=0, sticky="w", pady=5)
+    output_path = tk.StringVar(value=config["output_dir"])
+    output_entry = tk.Entry(control_frame, textvariable=output_path, width=35)
+    output_entry.grid(row=2, column=1, padx=5, pady=5, sticky="ew")
+    tk.Button(control_frame, text="浏览", width=8, 
+            command=lambda: browse_directory(output_path)).grid(row=3, column=0, padx=5, pady=5, sticky="ew")
+    tk.Button(control_frame, text="打开", width=8, 
+            command=lambda: open_directory(output_path.get(), log_text)).grid(row=3, column=1, padx=5, pady=5, sticky="ew")
+
+    # 第三行：处理按钮
+    tk.Button(control_frame, text="开始处理", width=12, 
+              command=lambda: start_processing(source_path.get(), output_path.get(), log_text)).grid(
+                  row=4, column=0, columnspan=2, pady=10, sticky="ew")
+    
+    # 下方状态区（占3/4高度）
+    log_frame = tk.Frame(main_frame)
+    log_frame.pack(fill=tk.BOTH, expand=True)
+    
+    # 添加滚动文本框
+    log_text = scrolledtext.ScrolledText(log_frame, height=15, state='disabled')
+    log_text.pack(fill=tk.BOTH, expand=True)
+    
+    # 配置窗口大小比例
+    root.grid_rowconfigure(0, weight=1)
+    root.grid_columnconfigure(0, weight=1)
+    
+    return root, source_path, output_path
+
+
+
+def browse_directory(path_var):
+    """浏览目录并更新路径变量"""
+    directory = filedialog.askdirectory()
+    if directory:
+        path_var.set(directory)
+
+def open_directory(path, log_text):
+    """在系统文件管理器中打开指定目录"""
+    # 转换为绝对路径
+    abs_path = os.path.abspath(path)
+    if os.path.exists(abs_path):
+        if sys.platform == "win32":
+            os.startfile(abs_path)
+        elif sys.platform == "darwin":  # macOS
+            subprocess.run(["open", abs_path])
+        else:  # Linux
+            subprocess.run(["xdg-open", abs_path])
+    else:
+        update_log(log_text, f"❌ 目录不存在：{abs_path}\n")
+
+
+
+def start_processing(source_dir, output_dir, log_widget):
+    """在后台线程中执行处理任务"""
+    def process():
+        # 更新日志
+        update_log(log_widget, f"开始处理...\n源目录: {source_dir}\n输出目录: {output_dir}\n")
+        
+        # 检查目录
+        if not os.path.exists(source_dir):
+            update_log(log_widget, f"❌ 错误：源目录不存在\n")
+            return
+        
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # 获取文件列表
+        files_to_process = []
+        for name in os.listdir(source_dir):
+            ext = name.lower().split(".")[-1]
+            if ext in ("jpg", "jpeg", "png"):
+                files_to_process.append(os.path.join(source_dir, name))
+        
+        if not files_to_process:
+            update_log(log_widget, f"❌ 错误：没有找到图片文件\n")
+            return
+        
+        # 处理文件
+        for in_path in files_to_process:
+            name = os.path.basename(in_path)
+            out_path = os.path.join(output_dir, name)
+            try:
+                process_photo(in_path, out_path)
+                update_log(log_widget, f"✅ 已处理: {name}\n")
+            except Exception as e:
+                update_log(log_widget, f"❌ 处理失败 {name}: {str(e)}\n")
+        
+        update_log(log_widget, "✅ 所有文件处理完成\n")
+    
+    # 在新线程中运行处理任务
+    thread = threading.Thread(target=process)
+    thread.daemon = True
+    thread.start()
+
+def update_log(log_widget, message):
+    """更新日志文本框"""
+    log_widget.config(state='normal')
+    log_widget.insert(tk.END, message)
+    log_widget.see(tk.END)
+    log_widget.config(state='disabled')
 
 
 def get_brand_logo_path(make):
@@ -95,7 +250,16 @@ def get_exif_param(img_path):
         try:
             from datetime import datetime
             dt = datetime.strptime(str(datetime_tag), "%Y:%m:%d %H:%M:%S")
-            info["datetime"] = dt.strftime("%Y年%m月%d日 %H:%M:%S")
+            info["datetime"] = dt.strftime("%Y-%m-%d %H:%M:%S")
+        except:
+            pass
+    else:
+        # 如果没有EXIF日期时间，使用文件修改时间
+        try:
+            from datetime import datetime
+            mod_time = os.path.getmtime(img_path)
+            dt = datetime.fromtimestamp(mod_time)
+            info["datetime"] = dt.strftime("%Y-%m-%d %H:%M:%S")
         except:
             pass
     
@@ -191,17 +355,19 @@ def process_photo(img_path, save_path):
             canvas.paste(brand_logo, (brand_logo_x, brand_logo_y), brand_logo)
         else:
             # 绘制品牌名称文字
-            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 35)
+            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
             bbox = draw.textbbox((0, 0), brand_info, font=font)
             text_height = bbox[3] - bbox[1]
-            draw.text((brand_logo_x, brand_logo_y), brand_info, font=font, fill=(80,80,80))
+            draw.text((brand_logo_x, brand_logo_y), brand_info, font=font, fill=(50,50,50))
             target_height = text_height
 
     # 3. 移除原本硬编码的坐标赋值，直接使用动态变量
     model_x = brand_logo_x
 
     # 绘制型号文本
-    draw.text((model_x, avatar_y + avatar_size // 2 + 30), model_text, font=font, fill=(80,80,80))
+    model_font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // MODEL_FONT_SIZE_RATIO)
+    draw.text((model_x, avatar_y + avatar_size // 2 + 30), model_text, font=model_font, fill=(100,100,100))
+
 
     # 绘制参数文本（单行）
     # 分别获取ISO、光圈和快门的文本
@@ -218,7 +384,7 @@ def process_photo(img_path, save_path):
         param_text = f"{iso_text} {aperture_text} {shutter_text}"
 
         # 1. 先使用更大的字体
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 20)
+        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
 
         # 2. 使用新字体计算组合文本的实际渲染边界
         bbox = draw.textbbox((0, 0), param_text, font=font)
@@ -229,10 +395,10 @@ def process_photo(img_path, save_path):
         x = (canvas_w - actual_width) // 2 - actual_x_offset
 
         # 4. 计算y坐标，并添加向下偏移
-        y = text_y + (base_size // 40)  # 向下偏移
+        y = text_y + (base_size // 25)  # 向下偏移
 
         # 绘制单行文本
-        draw.text((x, y), param_text, font=font, fill=(0,0,0))
+        draw.text((x, y), param_text, font=font, fill=(50,50,50))
 
    
     # 9. 右侧：时间信息
@@ -257,8 +423,8 @@ def process_photo(img_path, save_path):
         time_y = text_y + (base_size // TIME_FONT_SIZE_RATIO)  # 使用相同的字体大小比例
         
         # 分别绘制日期和时间
-        draw.text((date_x, date_y), date_part, font=font, fill=(80,80,80))
-        draw.text((time_x, time_y), time_part, font=font, fill=(80,80,80))
+        draw.text((date_x, date_y), date_part, font=font, fill=(100,100,100))
+        draw.text((time_x, time_y), time_part, font=font, fill=(100,100,100))
 
     # 10. 保存
     canvas.convert("RGB").save(save_path, quality=96)
@@ -295,12 +461,29 @@ def batch_process():
         process_photo(in_path, out_path)
 
 
-
+# 修改主程序入口
 if __name__ == "__main__":
+    # 加载配置
+    config = load_config()
+    
     # 确保必要的目录存在
-    os.makedirs(INPUT_DIR, exist_ok=True)
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(config["input_dir"], exist_ok=True)
+    os.makedirs(config["output_dir"], exist_ok=True)
     os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
     
-    # 直接执行批量处理
-    batch_process()
+    # 创建并运行GUI
+    root, source_path, output_path = create_gui()
+    
+    # 保存配置的函数
+    def save_config_on_exit():
+        config["input_dir"] = source_path.get()
+        config["output_dir"] = output_path.get()
+        save_config(config)
+        root.destroy()
+    
+    # 设置窗口关闭事件
+    root.protocol("WM_DELETE_WINDOW", save_config_on_exit)
+    
+    # 运行主循环
+    root.mainloop()
+
