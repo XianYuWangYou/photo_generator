@@ -1,6 +1,6 @@
 import os
 import exifread
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageTk
 import tkinter as tk
 from tkinter import filedialog, scrolledtext
 import threading
@@ -19,6 +19,22 @@ BRAND_LOGO_DIR = "./data/logos"
 CONFIG_FILE = "config.json"
 TIME_FONT_SIZE_RATIO = 30  # 时间字体大小比例（可调整）
 MODEL_FONT_SIZE_RATIO = 30  # 型号字体大小比例（可调整）
+
+class IconButton(tk.Button):
+    def __init__(self, parent, icon_path, size=(24, 24), **kwargs):
+        # 加载图标
+        self.icon = Image.open(icon_path).resize(size, Image.Resampling.LANCZOS)
+        self.photo = ImageTk.PhotoImage(self.icon)
+        
+        # 设置按钮图像
+        kwargs['image'] = self.photo
+        kwargs['compound'] = 'left'  # 图标在左，文字在右
+        
+        super().__init__(parent, **kwargs)
+        
+        # 保持对图像的引用，防止被垃圾回收
+        self.image = self.photo
+
 
 def load_config():
     """加载配置文件"""
@@ -48,38 +64,50 @@ def create_gui():
     main_frame = tk.Frame(root)
     main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
     
-    # 上方控制区（占1/4高度）
+    # 上方控制区
     control_frame = tk.Frame(main_frame)
     control_frame.pack(fill=tk.X, pady=(0, 10))
-    control_frame.grid_columnconfigure(0, weight=1)  # 配置列权重
-    control_frame.grid_columnconfigure(1, weight=3)  # 输入框列占用更多空间
+    control_frame.grid_columnconfigure(0, weight=1)
+    control_frame.grid_columnconfigure(1, weight=3)
+    control_frame.grid_columnconfigure(2, weight=1)
+    control_frame.grid_columnconfigure(3, weight=1)
+    
+    # 图标路径
+    browse_icon = "./data/ico/browse.png"
+    open_icon = "./data/ico/open.png"
     
     # 第一行：源路径
     tk.Label(control_frame, text="图片源路径:").grid(row=0, column=0, sticky="w", pady=5)
     source_path = tk.StringVar(value=config["input_dir"])
-    source_entry = tk.Entry(control_frame, textvariable=source_path, width=35)
+    source_entry = tk.Entry(control_frame, textvariable=source_path)
     source_entry.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
-    tk.Button(control_frame, text="浏览", width=8, 
-              command=lambda: browse_directory(source_path)).grid(row=1, column=0, padx=5, pady=5, sticky="ew")
-    tk.Button(control_frame, text="打开", width=8, 
-              command=lambda: open_directory(source_path.get(), log_text)).grid(row=1, column=1, padx=5, pady=5, sticky="ew")
-
+    
+    # 使用图标按钮
+    browse_btn = IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(source_path))
+    browse_btn.grid(row=0, column=2, padx=5, pady=5, sticky="ew")
+    
+    open_btn = IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(source_path.get(), log_text))
+    open_btn.grid(row=0, column=3, padx=5, pady=5, sticky="ew")
+    
     # 第二行：输出路径
-    tk.Label(control_frame, text="处理后路径:").grid(row=2, column=0, sticky="w", pady=5)
+    tk.Label(control_frame, text="处理后路径:").grid(row=1, column=0, sticky="w", pady=5)
     output_path = tk.StringVar(value=config["output_dir"])
-    output_entry = tk.Entry(control_frame, textvariable=output_path, width=35)
-    output_entry.grid(row=2, column=1, padx=5, pady=5, sticky="ew")
-    tk.Button(control_frame, text="浏览", width=8, 
-            command=lambda: browse_directory(output_path)).grid(row=3, column=0, padx=5, pady=5, sticky="ew")
-    tk.Button(control_frame, text="打开", width=8, 
-            command=lambda: open_directory(output_path.get(), log_text)).grid(row=3, column=1, padx=5, pady=5, sticky="ew")
-
+    output_entry = tk.Entry(control_frame, textvariable=output_path)
+    output_entry.grid(row=1, column=1, padx=5, pady=5, sticky="ew")
+    
+    # 使用图标按钮
+    browse_btn2 = IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path))
+    browse_btn2.grid(row=1, column=2, padx=5, pady=5, sticky="ew")
+    
+    open_btn2 = IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), log_text))
+    open_btn2.grid(row=1, column=3, padx=5, pady=5, sticky="ew")
+    
     # 第三行：处理按钮
     tk.Button(control_frame, text="开始处理", width=12, 
               command=lambda: start_processing(source_path.get(), output_path.get(), log_text)).grid(
-                  row=4, column=0, columnspan=2, pady=10, sticky="ew")
+                  row=2, column=0, columnspan=4, pady=10, sticky="ew")
     
-    # 下方状态区（占3/4高度）
+    # 下方状态区
     log_frame = tk.Frame(main_frame)
     log_frame.pack(fill=tk.BOTH, expand=True)
     
@@ -92,8 +120,6 @@ def create_gui():
     root.grid_columnconfigure(0, weight=1)
     
     return root, source_path, output_path
-
-
 
 def browse_directory(path_var):
     """浏览目录并更新路径变量"""
