@@ -36,7 +36,7 @@ BASE_DIR = get_base_path()
 # ====================== 配置区 ======================
 INPUT_DIR = os.path.join(BASE_DIR, "input")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
-FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data", "ZhuoTeZiYouTi.otf")
+FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "ZhuoTeZiYouTi.otf")
 AVATAR_PATH = os.path.join(BASE_DIR, "data", "logo.png")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = "config.json"
@@ -250,7 +250,7 @@ def get_brand_logo_path(make):
 
 
 def get_exif_param(img_path):
-    """读取EXIF：光圈、快门、ISO、相机型号、地点、时间"""
+    """读取EXIF：光圈、快门、ISO、相机型号、地点、时间、焦段"""
     with open(img_path, "rb") as f:
         tags = exifread.process_file(f, details=False)
     info = {
@@ -337,6 +337,14 @@ def get_exif_param(img_path):
             info["location"] = f"{lat:.6f}, {lon:.6f}"
         except:
             pass
+
+    # 读取焦距
+    focal_tag = tags.get("EXIF FocalLength")
+    if focal_tag:
+        val = focal_tag.values[0].num / focal_tag.values[0].den
+        info["focal"] = f"{val:.1f}mm"
+    else:
+        info["focal"] = "0mm"
     
     return info
 
@@ -421,18 +429,33 @@ def process_photo(img_path, save_path):
 
 
     # 绘制参数文本（单行）
-    # 分别获取ISO、光圈和快门的文本
+    # 分别获取ISO、光圈和快门和焦距的文本
     iso_text = f"{exif['iso']}"
     aperture_text = f"{exif['aperture']}"
     shutter_text = f"{exif['shutter']}"
+    focal_text = f"{exif['focal']}"
 
-    # 只有当三个参数都有效时才显示
+
+    # 只有当四个参数都有效时才显示
     if (exif['iso'] != "ISO0" and 
         exif['aperture'] != "f/0" and 
-        exif['shutter'] != "0s"):
+        exif['shutter'] != "0s" and
+        exif['focal'] != "0mm"):
         
-        # 组合成单行文本，用空格分隔
-        param_text = f"{iso_text} {aperture_text} {shutter_text}"
+         # 提取光圈数值（去掉"f/"前缀）
+        aperture_value = exif['aperture'].replace('f/', '')
+        
+        # 提取快门数值（去掉"s"后缀）
+        shutter_value = exif['shutter'].replace('s', '')
+        
+        # 提取ISO数值（去掉"ISO/"前缀）
+        iso_value = exif['iso'].replace('ISO/', '')
+        
+        # 提取焦距数值（去掉"mm"后缀）
+        focal_value = exif['focal'].replace('mm', '')
+        
+        # 按照新格式组合：mm F* 1/*s ISO*
+        param_text = f"{focal_value}mm F{aperture_value} {shutter_value}s ISO{iso_value}"
 
         # 1. 先使用更大的字体
         font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
