@@ -174,13 +174,18 @@ def start_processing(source_dir, output_dir, log_widget):
         # 更新日志
         update_log(log_widget, f"开始处理...\n源目录: {source_dir}\n输出目录: {output_dir}\n")
         
-        # 检查目录
+        # 检查源目录是否存在
         if not os.path.exists(source_dir):
             update_log(log_widget, f"❌ 错误：源目录不存在\n")
             return
         
-        os.makedirs(output_dir, exist_ok=True)
-        
+        # 创建输出目录（如果不存在）
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+        except Exception as e:
+            update_log(log_widget, f"❌ 无法创建输出目录: {str(e)}\n")
+            return
+
         # 获取文件列表
         files_to_process = []
         for name in os.listdir(source_dir):
@@ -540,9 +545,7 @@ if __name__ == "__main__":
     # 加载配置
     config = load_config()
     
-    # 确保必要的目录存在
-    os.makedirs(config["input_dir"], exist_ok=True)
-    os.makedirs(config["output_dir"], exist_ok=True)
+    # 只确保品牌logo目录存在（这是程序运行必需的）
     os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
     
     # 创建并运行GUI
