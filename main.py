@@ -36,11 +36,10 @@ BASE_DIR = get_base_path()
 # ====================== 配置区 ======================
 INPUT_DIR = os.path.join(BASE_DIR, "input")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
-FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "ZhuoTeZiYouTi.otf")
+FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "等线.ttf")
 AVATAR_PATH = os.path.join(BASE_DIR, "data", "logo.png")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = "config.json"
-TIME_FONT_SIZE_RATIO = 30  # 时间字体大小比例（可调整）
 MODEL_FONT_SIZE_RATIO = 30  # 型号字体大小比例（可调整）
 
 
@@ -378,7 +377,6 @@ def process_photo(img_path, save_path):
     exif = get_exif_param(img_path)
     model_text = exif["model"]
     param_text = f"{exif['iso']}  {exif['aperture']}  {exif['shutter']}"
-    datetime_text = exif["datetime"]
     
     # 5. 准备绘制对象和字体（统一使用普通字体）
     draw = ImageDraw.Draw(canvas)
@@ -390,7 +388,7 @@ def process_photo(img_path, save_path):
     # 7. 左侧：头像 + 机器型号
     # 加载并处理原有logo
     avatar = Image.open(AVATAR_PATH).convert("RGBA")
-    avatar_size = base_size // 13 # 头像大小
+    avatar_size = base_size // 15 # 头像大小
     avatar = avatar.resize((avatar_size, avatar_size), Image.Resampling.LANCZOS)
     avatar_x = pad_side
     avatar_y = h + pad_side + (pad_bottom // 2) - avatar_size // 2
@@ -403,35 +401,55 @@ def process_photo(img_path, save_path):
     brand_info = get_brand_logo_path(exif.get("make", ""))
 
     # 初始化变量
-    brand_logo_x = avatar_x + avatar_size + avatar_size // 3
-    brand_logo_y = avatar_y
-    target_height = 0
-
+    brand_width = 0
+    brand_gap = base_size // 30  # 品牌与型号之间的间距
+    model_font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // MODEL_FONT_SIZE_RATIO)
+    
+    # 1. 计算品牌部分的宽度和高度
     if brand_info:
-    # 判断是否是有效的logo路径（文件存在）
         if isinstance(brand_info, str) and os.path.exists(brand_info):
-            # 加载并绘制logo图片
             brand_logo = Image.open(brand_info).convert("RGBA")
-            target_height = avatar_size // 2 # 品牌logo大小
+            target_height = avatar_size // 2
             width_ratio = target_height / brand_logo.height
             target_width = int(brand_logo.width * width_ratio)
             brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
-            canvas.paste(brand_logo, (brand_logo_x, brand_logo_y), brand_logo)
+            brand_width = target_width
+            brand_height = target_height
         else:
-            # 绘制品牌名称文字
             font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
             bbox = draw.textbbox((0, 0), brand_info, font=font)
-            text_height = bbox[3] - bbox[1]
-            draw.text((brand_logo_x, brand_logo_y), brand_info, font=font, fill=(50,50,50))
-            target_height = text_height
+            brand_width = bbox[2] - bbox[0]
+            brand_height = bbox[3] - bbox[1]
 
-    # 3. 移除原本硬编码的坐标赋值，直接使用动态变量
-    model_x = brand_logo_x
+    # 2. 计算型号部分的宽度
+    model_bbox = draw.textbbox((0, 0), model_text, font=model_font)
+    model_width = model_bbox[2] - model_bbox[0]
+    model_height = model_bbox[3] - model_bbox[1]
+    # 【新增】计算型号文本的顶部偏移补偿量
+    model_y_offset = model_bbox[1]
 
-    # 绘制型号文本
-    model_font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // MODEL_FONT_SIZE_RATIO)
-    draw.text((model_x, avatar_y + avatar_size // 2 + 30), model_text, font=model_font, fill=(100,100,100))
 
+    # 3. 计算整体居中的起始 X 坐标
+    total_width = brand_width + brand_gap + model_width
+    start_x = (canvas_w - total_width) // 2
+
+        # 4. 绘制品牌 (Logo或文字)
+    if brand_info:
+        if isinstance(brand_info, str) and os.path.exists(brand_info):
+            # 对齐方式：Logo顶部与型号文本顶部对齐
+            brand_y = avatar_y
+            canvas.paste(brand_logo, (start_x, brand_y), brand_logo)
+        else:
+            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
+            # 【修改】利用 bbox 偏移量补偿，使品牌文字顶部与型号文字顶部对齐
+            brand_bbox = draw.textbbox((0, 0), brand_info, font=font)
+            brand_y = avatar_y - brand_bbox[1]
+            draw.text((start_x, brand_y), brand_info, font=font, fill=(50,50,50))
+
+    # 5. 绘制型号文本
+    model_x = start_x + brand_width + brand_gap
+    # 【修改】减去顶部偏移量，使文本视觉顶部与 avatar_y 对齐
+    draw.text((model_x, avatar_y - model_y_offset), model_text, font=model_font, fill=(0,0,0))
 
     # 绘制参数文本（单行）
     # 分别获取ISO、光圈和快门和焦距的文本
@@ -460,10 +478,10 @@ def process_photo(img_path, save_path):
         focal_value = exif['focal'].replace('mm', '')
         
         # 按照新格式组合：mm F* 1/*s ISO*
-        param_text = f"{focal_value}mm F{aperture_value} {shutter_value}s ISO{iso_value}"
+        param_text = f"{focal_value}mm | F{aperture_value} | {shutter_value}s | ISO{iso_value}"
 
         # 1. 先使用更大的字体
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 25)
+        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 45)
 
         # 2. 使用新字体计算组合文本的实际渲染边界
         bbox = draw.textbbox((0, 0), param_text, font=font)
@@ -474,42 +492,15 @@ def process_photo(img_path, save_path):
         x = (canvas_w - actual_width) // 2 - actual_x_offset
 
         # 4. 计算y坐标，并添加向下偏移
-        y = text_y + (base_size // 25)  # 向下偏移
+        y = text_y + (base_size // 20)  # 向下偏移
 
         # 绘制单行文本
         draw.text((x, y), param_text, font=font, fill=(50,50,50))
-
-   
-    # 9. 右侧：时间信息
-    if datetime_text:
-        # 将日期时间拆分成日期和时间两行
-        date_part = datetime_text.split()[0]  # 获取日期部分
-        time_part = datetime_text.split()[1]  # 获取时间部分
-        
-        # 使用配置的字体大小
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // TIME_FONT_SIZE_RATIO)
-        
-        # 计算日期文本的宽度和位置
-        date_bbox = draw.textbbox((0, 0), date_part, font=font)
-        date_width = date_bbox[2] - date_bbox[0]
-        date_x = canvas_w - pad_side - date_width
-        date_y = avatar_y
-        
-        # 计算时间文本的宽度和位置
-        time_bbox = draw.textbbox((0, 0), time_part, font=font)
-        time_width = time_bbox[2] - time_bbox[0]
-        time_x = canvas_w - pad_side - time_width
-        time_y = text_y + (base_size // TIME_FONT_SIZE_RATIO)  # 使用相同的字体大小比例
-        
-        # 分别绘制日期和时间
-        draw.text((date_x, date_y), date_part, font=font, fill=(100,100,100))
-        draw.text((time_x, time_y), time_part, font=font, fill=(100,100,100))
 
     # 10. 保存
     canvas.convert("RGB").save(save_path, quality=96)
     print(f"✅ 已生成：{os.path.basename(save_path)}")
 
-# 删除 select_output_dir 函数，不再需要
 
 def batch_process():
     # 1. 使用默认输入目录
