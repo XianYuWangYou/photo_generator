@@ -40,7 +40,7 @@ FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "等线.ttf")
 AVATAR_PATH = os.path.join(BASE_DIR, "data", "logo.png")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = "config.json"
-MODEL_FONT_SIZE_RATIO = 30  # 型号字体大小比例（可调整）
+MODEL_FONT_SIZE_RATIO = 31  # 型号字体大小比例（可调整）
 
 
 class IconButton(tk.Button):
@@ -359,11 +359,14 @@ def process_photo(img_path, save_path):
     
     # 2. 计算边距（根据横纵向自适应）
     if w < h:
-        pad_side = h // 50
+        pad_side = h // 60
         pad_bottom = w // 8
     else:
-        pad_side = w // 50
+        pad_side = w // 60
         pad_bottom = h // 8
+
+    # pad_side = 0  # 去除左、上、右三边边框
+
 
     base_size = min(w, h)
     canvas_w = w + pad_side * 2
@@ -386,6 +389,7 @@ def process_photo(img_path, save_path):
         font = ImageFont.load_default(size=base_size // 35)
     
     # 7. 左侧：头像 + 机器型号
+    '''
     # 加载并处理原有logo
     avatar = Image.open(AVATAR_PATH).convert("RGBA")
     avatar_size = base_size // 15 # 头像大小
@@ -393,9 +397,10 @@ def process_photo(img_path, save_path):
     avatar_x = pad_side
     avatar_y = h + pad_side + (pad_bottom // 2) - avatar_size // 2
     canvas.paste(avatar, (avatar_x, avatar_y), avatar)
+    '''
 
     # 6. 计算中间文字顶部位置
-    text_y = avatar_y
+    text_y = h + pad_side + (pad_bottom // 2) - (base_size // 30)
 
     # 获取品牌logo路径或品牌名称
     brand_info = get_brand_logo_path(exif.get("make", ""))
@@ -409,7 +414,7 @@ def process_photo(img_path, save_path):
     if brand_info:
         if isinstance(brand_info, str) and os.path.exists(brand_info):
             brand_logo = Image.open(brand_info).convert("RGBA")
-            target_height = avatar_size // 2
+            target_height = base_size // 42
             width_ratio = target_height / brand_logo.height
             target_width = int(brand_logo.width * width_ratio)
             brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
@@ -437,19 +442,19 @@ def process_photo(img_path, save_path):
     if brand_info:
         if isinstance(brand_info, str) and os.path.exists(brand_info):
             # 对齐方式：Logo顶部与型号文本顶部对齐
-            brand_y = avatar_y
+            brand_y = text_y
             canvas.paste(brand_logo, (start_x, brand_y), brand_logo)
         else:
             font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
             # 【修改】利用 bbox 偏移量补偿，使品牌文字顶部与型号文字顶部对齐
             brand_bbox = draw.textbbox((0, 0), brand_info, font=font)
-            brand_y = avatar_y - brand_bbox[1]
+            brand_y = text_y - brand_bbox[1]
             draw.text((start_x, brand_y), brand_info, font=font, fill=(50,50,50))
 
     # 5. 绘制型号文本
     model_x = start_x + brand_width + brand_gap
     # 【修改】减去顶部偏移量，使文本视觉顶部与 avatar_y 对齐
-    draw.text((model_x, avatar_y - model_y_offset), model_text, font=model_font, fill=(0,0,0))
+    draw.text((model_x, text_y - model_y_offset), model_text, font=model_font, fill=(0,0,0))
 
     # 绘制参数文本（单行）
     # 分别获取ISO、光圈和快门和焦距的文本
