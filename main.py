@@ -16,7 +16,7 @@ def get_base_path():
         internal_dir = os.path.join(root_dir, "_internal")
         if os.path.exists(internal_dir):
             return internal_dir
-        return root_dir
+        return root_dir, sys._MEIPASS
     return os.path.dirname(os.path.abspath(__file__))
 
 BASE_DIR = get_base_path()
@@ -27,6 +27,7 @@ FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "等线.ttf")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = "config.json"
 MODEL_FONT_SIZE_RATIO = 31
+APP_ICON_PATH = os.path.join(BASE_DIR, "data", "app-icon.ico")
 
 # ====================== 工具函数 ======================
 
@@ -274,6 +275,10 @@ def create_gui():
     root = tk.Tk()
     root.title("一键水印工具 By:咸鱼网友@52pojie.cn")
     root.geometry("350x500")
+
+    # 设置窗口图标
+    if os.path.exists(APP_ICON_PATH):
+        root.iconbitmap(APP_ICON_PATH)
     
     main_frame = tk.Frame(root)
     main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
