@@ -3,9 +3,12 @@ import sys
 import json
 import threading
 import subprocess
+import logging
+from datetime import datetime
 import exifread
 import tkinter as tk
-from tkinter import filedialog, scrolledtext
+import tkinterdnd2
+from tkinter import filedialog, ttk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 # ====================== 配置与常量 ======================
@@ -41,13 +44,7 @@ def save_config(config):
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=4)
 
-def update_log(log_widget, message):
-    log_widget.config(state='normal')
-    log_widget.insert(tk.END, message)
-    log_widget.see(tk.END)
-    log_widget.config(state='disabled')
-
-def open_directory(path, log_text):
+def open_directory(path, logger):
     abs_path = os.path.abspath(path)
     if os.path.exists(abs_path):
         if sys.platform == "win32":
@@ -57,7 +54,7 @@ def open_directory(path, log_text):
         else:
             subprocess.run(["xdg-open", abs_path])
     else:
-        update_log(log_text, f"❌ 目录不存在：{abs_path}\n")
+        logger.error(f"目录不存在：{abs_path}")
 
 def browse_directory(path_var):
     directory = filedialog.askdirectory()
@@ -270,85 +267,249 @@ class IconButton(tk.Button):
         super().__init__(parent, **kwargs)
         self.image = self.photo
 
+
+class ProgressBar(tk.Canvas):
+    def __init__(self, parent, height=22, **kwargs):
+        kwargs.setdefault("highlightthickness", 0)
+        kwargs.setdefault("height", height)
+        super().__init__(parent, **kwargs)
+        self._value = 0
+        self._maximum = 100
+        self._text = ""
+        self._h = height
+        self._font = ("Microsoft YaHei", 9)
+        self.bind("<Configure>", lambda e: self._redraw())
+
+    def _redraw(self):
+        self.delete("all")
+        w = self.winfo_width()
+
+        self.create_rectangle(2, 2, w, self._h, fill="#e0e0e0", outline="#c0c0c0", width=1)
+
+        if self._maximum > 0:
+            ratio = min(self._value / self._maximum, 1.0)
+            fill_w = int((w - 2) * ratio)
+            if fill_w > 0:
+                self.create_rectangle(2, 2, 2 + fill_w, self._h,
+                                      fill="#21A366", outline="")
+
+        self.create_text(w // 2, self._h // 2,
+                         text=self._text, fill="#333333", font=self._font)
+
+    def config(self, **kwargs):
+        if "value" in kwargs:
+            self._value = kwargs.pop("value")
+        if "maximum" in kwargs:
+            self._maximum = kwargs.pop("maximum")
+        if "text" in kwargs:
+            self._text = kwargs.pop("text")
+        super().config(**kwargs)
+        self._redraw()
+
+
+class LogWidget(ttk.LabelFrame):
+    def __init__(self, parent, root, **kwargs):
+        # kwargs.setdefault("text", "日志输出")
+        kwargs.setdefault("padding", (0, 0))
+        super().__init__(parent, **kwargs)
+        self.root = root
+
+        text_frame = tk.Frame(self, bg="#252526")
+        text_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+
+        scrollbar = tk.Scrollbar(text_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.text = tk.Text(
+            text_frame, yscrollcommand=scrollbar.set,
+            state=tk.DISABLED, wrap=tk.WORD,
+            font=("Consolas", 9), bg="#1e1e1e", fg="#d4d4d4",
+            insertbackground="#d4d4d4", borderwidth=0, highlightthickness=0,
+            padx=6, pady=4,
+        )
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.text.yview)
+
+        self.text.tag_configure("TIME", foreground="#6a9955")
+        self.text.tag_configure("INFO", foreground="#d4d4d4")
+        self.text.tag_configure("SUCCESS", foreground="#4ec9b0")
+        self.text.tag_configure("WARN", foreground="#dcdcaa")
+        self.text.tag_configure("ERROR", foreground="#f48771")
+        self.text.tag_configure("HEADER", foreground="#569cd6")
+
+    def _write(self, tag, level, message):
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.text.config(state=tk.NORMAL)
+        self.text.insert(tk.END, f"[{ts}] ", "TIME")
+        self.text.insert(tk.END, f"[{level}] ", tag)
+        self.text.insert(tk.END, f"{message}\n", tag)
+        self.text.see(tk.END)
+        self.text.config(state=tk.DISABLED)
+
+    def append_log(self, message, level="INFO"):
+        tag_map = {"INFO": "INFO", "SUCCESS": "SUCCESS", "WARN": "WARN",
+                   "ERROR": "ERROR", "HEADER": "HEADER"}
+        tag = tag_map.get(level, "INFO")
+
+        def _do():
+            if level == "HEADER":
+                self.text.config(state=tk.NORMAL)
+                self.text.insert(tk.END, f"{message}\n", "HEADER")
+                self.text.see(tk.END)
+                self.text.config(state=tk.DISABLED)
+            else:
+                self._write(tag, level, message)
+
+        if threading.current_thread() is threading.main_thread():
+            _do()
+        else:
+            self.root.after(0, _do)
+
+    def info(self, message):
+        self.append_log(message, "INFO")
+
+    def success(self, message):
+        self.append_log(message, "SUCCESS")
+
+    def error(self, message):
+        self.append_log(message, "ERROR")
+
+    def warning(self, message):
+        self.append_log(message, "WARN")
+
+    def header(self, message):
+        self.append_log(message, "HEADER")
+
+    def clear(self):
+        def _do():
+            self.text.config(state=tk.NORMAL)
+            self.text.delete("1.0", tk.END)
+            self.text.config(state=tk.DISABLED)
+        if threading.current_thread() is threading.main_thread():
+            _do()
+        else:
+            self.root.after(0, _do)
+
 def create_gui():
     config = load_config()
-    root = tk.Tk()
+    root = tkinterdnd2.Tk()
     root.title("一键水印工具 By:咸鱼网友@52pojie.cn")
-    root.geometry("350x500")
+    root.geometry("350x560")
 
-    # 设置窗口图标
     if os.path.exists(APP_ICON_PATH):
         root.iconbitmap(APP_ICON_PATH)
-    
+
     main_frame = tk.Frame(root)
     main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-    
+
     control_frame = tk.Frame(main_frame)
     control_frame.pack(fill=tk.X, pady=(0, 10))
     control_frame.grid_columnconfigure(0, weight=1)
     control_frame.grid_columnconfigure(1, weight=3)
     control_frame.grid_columnconfigure(2, weight=1)
     control_frame.grid_columnconfigure(3, weight=1)
-    
+
     browse_icon = os.path.join(BASE_DIR, "data", "ico", "browse.png")
     open_icon = os.path.join(BASE_DIR, "data", "ico", "open.png")
+
+    logger = LogWidget(main_frame, root)
 
     tk.Label(control_frame, text="图片源路径:").grid(row=0, column=0, sticky="w", pady=5)
     source_path = tk.StringVar(value=config["input_dir"])
     source_entry = tk.Entry(control_frame, textvariable=source_path)
     source_entry.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
-    
+
+    def on_drop(event):
+        data = event.data.strip()
+        if data.startswith("{") and data.endswith("}"):
+            data = data[1:-1]
+        dropped = data.split("} {")[0] if "} {" in data else data
+        dropped = dropped.strip("{}").strip()
+        if os.path.isdir(dropped):
+            source_path.set(dropped)
+        elif os.path.isfile(dropped):
+            source_path.set(os.path.dirname(dropped))
+        else:
+            return
+        logger.info(f"拖入: {source_path.get()}")
+
+    root.drop_target_register("DND_Files")
+    root.dnd_bind("<<Drop>>", on_drop)
+
     IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(source_path)).grid(row=0, column=2, padx=5, pady=5, sticky="ew")
-    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(source_path.get(), log_text)).grid(row=0, column=3, padx=5, pady=5, sticky="ew")
-    
+    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(source_path.get(), logger)).grid(row=0, column=3, padx=5, pady=5, sticky="ew")
+
     tk.Label(control_frame, text="处理后路径:").grid(row=1, column=0, sticky="w", pady=5)
     output_path = tk.StringVar(value=config["output_dir"])
     output_entry = tk.Entry(control_frame, textvariable=output_path)
     output_entry.grid(row=1, column=1, padx=5, pady=5, sticky="ew")
-    
+
     IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path)).grid(row=1, column=2, padx=5, pady=5, sticky="ew")
-    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), log_text)).grid(row=1, column=3, padx=5, pady=5, sticky="ew")
-    
-    tk.Button(control_frame, text="开始处理", width=12, command=lambda: start_processing(source_path.get(), output_path.get(), log_text)).grid(row=2, column=0, columnspan=4, pady=10, sticky="ew")
-    
-    log_frame = tk.Frame(main_frame)
-    log_frame.pack(fill=tk.BOTH, expand=True)
-    log_text = scrolledtext.ScrolledText(log_frame, height=15, state='disabled')
-    log_text.pack(fill=tk.BOTH, expand=True)
-    
+    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), logger)).grid(row=1, column=3, padx=5, pady=5, sticky="ew")
+
+    progress_frame = tk.Frame(main_frame)
+    progress_bar = ProgressBar(progress_frame)
+
+    tk.Button(control_frame, text="开始处理", width=12,
+              command=lambda: start_processing(source_path.get(), output_path.get(),
+                                               logger, progress_bar, root)
+              ).grid(row=2, column=0, columnspan=4, pady=10, sticky="ew")
+
+    logger.pack(fill=tk.BOTH, expand=True)
+
+    progress_frame.pack(fill=tk.X, pady=(5, 0))
+    progress_bar.pack(fill=tk.X)
+
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
-    return root, source_path, output_path
+    return root, source_path, output_path, logger, progress_bar
 
-def start_processing(source_dir, output_dir, log_widget):
+def start_processing(source_dir, output_dir, logger, progress_bar, root):
     def process():
-        update_log(log_widget, f"开始处理...\n源目录: {source_dir}\n输出目录: {output_dir}\n")
+        logger.header("══════ 开始处理 ══════")
+        logger.info(f"源目录: {source_dir}")
+        logger.info(f"输出目录: {output_dir}")
+
         if not os.path.exists(source_dir):
-            update_log(log_widget, f"❌ 错误：源目录不存在\n")
+            logger.error("源目录不存在")
+            root.after(0, lambda: progress_bar.config(text="就绪"))
             return
-        
+
         try:
             os.makedirs(output_dir, exist_ok=True)
         except Exception as e:
-            update_log(log_widget, f"❌ 无法创建输出目录: {str(e)}\n")
+            logger.error(f"无法创建输出目录: {e}")
+            root.after(0, lambda: progress_bar.config(text="就绪"))
             return
 
-        files_to_process = [os.path.join(source_dir, name) for name in os.listdir(source_dir) if name.lower().split(".")[-1] in ("jpg", "jpeg", "png")]
-        
+        files_to_process = [os.path.join(source_dir, name) for name in os.listdir(source_dir)
+                            if name.lower().split(".")[-1] in ("jpg", "jpeg", "png")]
+
         if not files_to_process:
-            update_log(log_widget, f"❌ 错误：没有找到图片文件\n")
+            logger.warning("没有找到图片文件 (jpg/jpeg/png)")
+            root.after(0, lambda: progress_bar.config(text="就绪"))
             return
-        
-        for in_path in files_to_process:
+
+        total = len(files_to_process)
+        logger.info(f"找到 {total} 个文件待处理")
+        root.after(0, lambda: progress_bar.config(maximum=total, value=0, text=f"0 / {total}"))
+
+        for idx, in_path in enumerate(files_to_process, 1):
             name = os.path.basename(in_path)
             out_path = os.path.join(output_dir, name)
             try:
                 process_photo(in_path, out_path)
-                update_log(log_widget, f"✅ 已处理: {name}\n")
+                logger.success(f"已处理: {name}")
             except Exception as e:
-                update_log(log_widget, f"❌ 处理失败 {name}: {str(e)}\n")
-        update_log(log_widget, "✅ 所有文件处理完成\n")
-    
+                logger.error(f"处理失败 {name}: {e}")
+
+            current = idx
+            root.after(0, lambda c=current, t=total: progress_bar.config(
+                value=c, text=f"{c} / {t}"))
+
+        logger.header("══════ 处理完成 ══════")
+        root.after(0, lambda: progress_bar.config(text="完成"))
+
     thread = threading.Thread(target=process)
     thread.daemon = True
     thread.start()
@@ -358,13 +519,13 @@ def start_processing(source_dir, output_dir, log_widget):
 if __name__ == "__main__":
     config = load_config()
     os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
-    root, source_path, output_path = create_gui()
-    
+    root, source_path, output_path, logger, progress_bar = create_gui()
+
     def save_config_on_exit():
         config["input_dir"] = source_path.get()
         config["output_dir"] = output_path.get()
         save_config(config)
         root.destroy()
-    
+
     root.protocol("WM_DELETE_WINDOW", save_config_on_exit)
     root.mainloop()
