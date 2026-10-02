@@ -3,7 +3,6 @@ import sys
 import json
 import threading
 import subprocess
-import logging
 from datetime import datetime
 import exifread
 import tkinter as tk
@@ -19,7 +18,7 @@ def get_base_path():
         internal_dir = os.path.join(root_dir, "_internal")
         if os.path.exists(internal_dir):
             return internal_dir
-        return root_dir, sys._MEIPASS
+        return sys._MEIPASS
     return os.path.dirname(os.path.abspath(__file__))
 
 BASE_DIR = get_base_path()
@@ -28,16 +27,39 @@ INPUT_DIR = os.path.join(BASE_DIR, "input")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "等线.ttf")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
-CONFIG_FILE = "config.json"
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 MODEL_FONT_SIZE_RATIO = 31
 APP_ICON_PATH = os.path.join(BASE_DIR, "data", "app-icon.ico")
+SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+
+BRAND_ALIASES = {
+    "nikon corporation": "nikon",
+    "nikon corp":        "nikon",
+    "canon inc.":        "canon",
+    "canon":             "canon",
+    "sony corporation":  "sony",
+    "sony":              "sony",
+    "fujifilm":          "fujifilm",
+    "fuji":              "fujifilm",
+    "apple":             "apple",
+    "samsung":           "samsung",
+    "huawei":            "huawei",
+    "xiaomi":            "xiaomi",
+    "redmi":             "redmi",
+    "dji":               "dji",
+}
+
+_brand_logo_cache = None
 
 # ====================== 工具函数 ======================
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        try:
+            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            pass
     return {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR}
 
 def save_config(config):
@@ -61,28 +83,36 @@ def browse_directory(path_var):
     if directory:
         path_var.set(directory)
 
+def unique_output_path(save_path):
+    if not os.path.exists(save_path):
+        return save_path
+    base, ext = os.path.splitext(save_path)
+    i = 1
+    while True:
+        candidate = f"{base}_{i}{ext}"
+        if not os.path.exists(candidate):
+            return candidate
+        i += 1
+
 # ====================== 核心业务逻辑 ======================
 
-def get_brand_logo_path(make):
+def _get_logo_path(brand_name):
+    global _brand_logo_cache
+    if _brand_logo_cache is None:
+        _brand_logo_cache = {}
+        if os.path.isdir(BRAND_LOGO_DIR):
+            for f in os.listdir(BRAND_LOGO_DIR):
+                if f.lower().endswith('.png'):
+                    _brand_logo_cache[f[:-4].lower()] = os.path.join(BRAND_LOGO_DIR, f)
+    return _brand_logo_cache.get(brand_name.lower())
+
+def get_brand_info(make):
     if not make:
-        return None
-    
-    brand_map = {
-        "nikon corporation": "nikon",
-        "canon inc.": "canon",
-        "sony corporation": "sony",
-    }
-    
-    make_lower = make.lower()
-    for full_name, short_name in brand_map.items():
-        if full_name in make_lower:
-            brand_name = short_name
-            break
-    else:
-        brand_name = make_lower.replace(" ", "")
-    
-    logo_path = os.path.join(BRAND_LOGO_DIR, f"{brand_name}.png")
-    return logo_path if os.path.exists(logo_path) else make
+        return (None, None)
+    make_lower = make.strip().lower()
+    brand = BRAND_ALIASES.get(make_lower, make_lower.replace(" ", ""))
+    logo_path = _get_logo_path(brand)
+    return (brand, logo_path)
 
 def get_exif_param(img_path):
     with open(img_path, "rb") as f:
@@ -118,17 +148,15 @@ def get_exif_param(img_path):
     datetime_tag = tags.get("EXIF DateTimeOriginal")
     if datetime_tag:
         try:
-            from datetime import datetime
             dt = datetime.strptime(str(datetime_tag), "%Y:%m:%d %H:%M:%S")
             info["datetime"] = dt.strftime("%Y-%m-%d %H:%M:%S")
-        except:
+        except Exception:
             pass
     else:
         try:
-            from datetime import datetime
             dt = datetime.fromtimestamp(os.path.getmtime(img_path))
             info["datetime"] = dt.strftime("%Y-%m-%d %H:%M:%S")
-        except:
+        except Exception:
             pass
     
     lat_tag = tags.get("GPS GPSLatitude")
@@ -148,7 +176,7 @@ def get_exif_param(img_path):
             if str(lat_ref) == "S": lat = -lat
             if str(lon_ref) == "W": lon = -lon
             info["location"] = f"{lat:.6f}, {lon:.6f}"
-        except:
+        except Exception:
             pass
 
     focal_tag = tags.get("EXIF FocalLength")
@@ -157,13 +185,25 @@ def get_exif_param(img_path):
         info["focal"] = f"{val:.1f}mm"
     else:
         info["focal"] = "0mm"
+
+    info["has_params"] = bool(fnum_tag and exp_tag and iso_tag and focal_tag)
         
     return info
 
+def _safe_font(size):
+    try:
+        return ImageFont.truetype(FONT_NORMAL_PATH, size)
+    except Exception:
+        return ImageFont.load_default(size=size)
+
 def process_photo(img_path, save_path):
-    origin = Image.open(img_path).convert("RGBA")
+    save_path = unique_output_path(save_path)
+
+    with Image.open(img_path) as raw:
+        origin = raw.convert("RGBA")
+
     w, h = origin.size
-    
+
     if w < h:
         pad_side, pad_bottom = h // 60, w // 8
     else:
@@ -171,38 +211,35 @@ def process_photo(img_path, save_path):
 
     base_size = min(w, h)
     canvas_w, canvas_h = w + pad_side * 2, h + pad_side + pad_bottom
-    
+
     canvas = Image.new("RGBA", (canvas_w, canvas_h), (255, 255, 255, 255))
     canvas.paste(origin, (pad_side, pad_side))
-    
+    origin.close()
+
     exif = get_exif_param(img_path)
     model_text = exif["model"]
-    
+
     draw = ImageDraw.Draw(canvas)
-    try:
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 35)
-    except:
-        font = ImageFont.load_default(size=base_size // 35)
-    
     text_y = h + pad_side + (pad_bottom // 2) - (base_size // 30)
-    brand_info = get_brand_logo_path(exif.get("make", ""))
+    brand_name, logo_path = get_brand_info(exif.get("make", ""))
 
     brand_width = 0
     brand_gap = base_size // 30
-    model_font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // MODEL_FONT_SIZE_RATIO)
-    
-    if brand_info:
-        if isinstance(brand_info, str) and os.path.exists(brand_info):
-            brand_logo = Image.open(brand_info).convert("RGBA")
-            target_height = base_size // 42
-            width_ratio = target_height / brand_logo.height
-            target_width = int(brand_logo.width * width_ratio)
-            brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
-            brand_width, brand_height = target_width, target_height
-        else:
-            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
-            bbox = draw.textbbox((0, 0), brand_info, font=font)
-            brand_width, brand_height = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    model_font = _safe_font(base_size // MODEL_FONT_SIZE_RATIO)
+    brand_logo = None
+
+    if logo_path:
+        with Image.open(logo_path) as raw_logo:
+            brand_logo = raw_logo.convert("RGBA")
+        target_height = base_size // 42
+        width_ratio = target_height / brand_logo.height
+        target_width = int(brand_logo.width * width_ratio)
+        brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
+        brand_width, brand_height = target_width, target_height
+    elif brand_name:
+        font = _safe_font(base_size // 19)
+        bbox = draw.textbbox((0, 0), brand_name, font=font)
+        brand_width, brand_height = bbox[2] - bbox[0], bbox[3] - bbox[1]
 
     model_bbox = draw.textbbox((0, 0), model_text, font=model_font)
     model_width = model_bbox[2] - model_bbox[0]
@@ -211,25 +248,25 @@ def process_photo(img_path, save_path):
     total_width = brand_width + brand_gap + model_width
     start_x = (canvas_w - total_width) // 2
 
-    if brand_info:
-        if isinstance(brand_info, str) and os.path.exists(brand_info):
-            canvas.paste(brand_logo, (start_x, text_y), brand_logo)
-        else:
-            font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 19)
-            brand_bbox = draw.textbbox((0, 0), brand_info, font=font)
-            draw.text((start_x, text_y - brand_bbox[1]), brand_info, font=font, fill=(50,50,50))
+    if brand_logo:
+        canvas.paste(brand_logo, (start_x, text_y), brand_logo)
+        brand_logo.close()
+    elif brand_name:
+        font = _safe_font(base_size // 19)
+        brand_bbox = draw.textbbox((0, 0), brand_name, font=font)
+        draw.text((start_x, text_y - brand_bbox[1]), brand_name, font=font, fill=(50,50,50))
 
     model_x = start_x + brand_width + brand_gap
     draw.text((model_x, text_y - model_y_offset), model_text, font=model_font, fill=(0,0,0))
 
-    if (exif['iso'] != "ISO0" and exif['aperture'] != "f/0" and exif['shutter'] != "0s" and exif['focal'] != "0mm"):
+    if exif['has_params']:
         aperture_value = exif['aperture'].replace('f/', '')
         shutter_value = exif['shutter'].replace('s', '')
         iso_value = exif['iso'].replace('ISO/', '')
         focal_value = exif['focal'].replace('mm', '')
         param_text = f"{focal_value}mm | F{aperture_value} | {shutter_value}s | ISO{iso_value}"
 
-        font = ImageFont.truetype(FONT_NORMAL_PATH, base_size // 45)
+        font = _safe_font(base_size // 45)
         bbox = draw.textbbox((0, 0), param_text, font=font)
         actual_width = bbox[2] - bbox[0]
         actual_x_offset = bbox[0]
@@ -239,22 +276,8 @@ def process_photo(img_path, save_path):
         draw.text((x, y), param_text, font=font, fill=(50,50,50))
 
     canvas.convert("RGB").save(save_path, quality=96)
-    print(f"✅ 已生成：{os.path.basename(save_path)}")
-
-def batch_process():
-    if not os.path.exists(INPUT_DIR):
-        print(f"❌ 输入目录不存在：{INPUT_DIR}")
-        return
-    
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    files_to_process = [os.path.join(INPUT_DIR, name) for name in os.listdir(INPUT_DIR) if name.lower().split(".")[-1] in ("jpg", "jpeg", "png")]
-    
-    if not files_to_process:
-        print(f"❌ 输入目录中没有找到图片文件：{INPUT_DIR}")
-        return
-        
-    for in_path in files_to_process:
-        process_photo(in_path, os.path.join(OUTPUT_DIR, os.path.basename(in_path)))
+    canvas.close()
+    return save_path
 
 # ====================== GUI 交互 ======================
 
@@ -447,13 +470,17 @@ def create_gui():
     IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path)).grid(row=1, column=2, padx=5, pady=5, sticky="ew")
     IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), logger)).grid(row=1, column=3, padx=5, pady=5, sticky="ew")
 
+    recursive_var = tk.BooleanVar(value=False)
+    tk.Checkbutton(control_frame, text="包含子目录", variable=recursive_var).grid(row=2, column=0, sticky="w", pady=(0, 5))
+
     progress_frame = tk.Frame(main_frame)
     progress_bar = ProgressBar(progress_frame)
 
-    tk.Button(control_frame, text="开始处理", width=12,
-              command=lambda: start_processing(source_path.get(), output_path.get(),
-                                               logger, progress_bar, root)
-              ).grid(row=2, column=0, columnspan=4, pady=5, sticky="ew")
+    run_btn = tk.Button(control_frame, text="开始处理", width=12)
+    run_btn.grid(row=3, column=0, columnspan=4, pady=5, sticky="ew")
+    run_btn.config(command=lambda: start_processing(
+        source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
+        source_path, output_path, recursive_var))
 
     logger.pack(fill=tk.BOTH, expand=True)
 
@@ -464,15 +491,49 @@ def create_gui():
     root.grid_columnconfigure(0, weight=1)
     return root, source_path, output_path, logger, progress_bar
 
-def start_processing(source_dir, output_dir, logger, progress_bar, root):
+def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn, source_path, output_path, recursive_var):
+    if run_btn.cget("text") == "取消":
+        logger.info("正在取消...")
+        run_btn.config(state="disabled", text="正在取消...")
+        return
+
+    recursive = recursive_var.get()
+    cancel_event = threading.Event()
+
+    def restore_button():
+        run_btn.config(
+            text="开始处理",
+            state="normal",
+            command=lambda: start_processing(
+                source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
+                source_path, output_path, recursive_var))
+
+    def collect_files(src_dir, is_recursive):
+        results = []
+        if is_recursive:
+            for root_dir, _, files in os.walk(src_dir):
+                for name in files:
+                    full = os.path.join(root_dir, name)
+                    if os.path.splitext(name)[1].lower() in SUPPORTED_EXTS:
+                        results.append(full)
+        else:
+            for name in os.listdir(src_dir):
+                full = os.path.join(src_dir, name)
+                if os.path.isfile(full) and os.path.splitext(name)[1].lower() in SUPPORTED_EXTS:
+                    results.append(full)
+        return results
+
     def process():
         logger.header("══════ 开始处理 ══════")
         logger.info(f"源目录: {source_dir}")
         logger.info(f"输出目录: {output_dir}")
+        if recursive:
+            logger.info("模式: 递归子目录")
 
         if not os.path.exists(source_dir):
             logger.error("源目录不存在")
             root.after(0, lambda: progress_bar.config(text="就绪"))
+            root.after(0, restore_button)
             return
 
         try:
@@ -480,35 +541,60 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root):
         except Exception as e:
             logger.error(f"无法创建输出目录: {e}")
             root.after(0, lambda: progress_bar.config(text="就绪"))
+            root.after(0, restore_button)
             return
 
-        files_to_process = [os.path.join(source_dir, name) for name in os.listdir(source_dir)
-                            if name.lower().split(".")[-1] in ("jpg", "jpeg", "png")]
+        files_to_process = collect_files(source_dir, recursive)
 
         if not files_to_process:
-            logger.warning("没有找到图片文件 (jpg/jpeg/png)")
+            logger.warning(f"没有找到图片文件 ({'/'.join(e[1:] for e in SUPPORTED_EXTS)})")
             root.after(0, lambda: progress_bar.config(text="就绪"))
+            root.after(0, restore_button)
             return
 
         total = len(files_to_process)
         logger.info(f"找到 {total} 个文件待处理")
         root.after(0, lambda: progress_bar.config(maximum=total, value=0, text=f"0 / {total}"))
 
+        success_count = 0
+        fail_count = 0
+        fail_list = []
+
         for idx, in_path in enumerate(files_to_process, 1):
+            if cancel_event.is_set():
+                logger.warning("已取消处理")
+                break
+
             name = os.path.basename(in_path)
-            out_path = os.path.join(output_dir, name)
+            if recursive:
+                rel = os.path.relpath(in_path, source_dir)
+                out_path = os.path.join(output_dir, rel)
+                os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            else:
+                out_path = os.path.join(output_dir, name)
+
             try:
                 process_photo(in_path, out_path)
-                logger.success(f"已处理: {name}")
+                logger.success(f"已处理: {rel if recursive else name}")
+                success_count += 1
             except Exception as e:
-                logger.error(f"处理失败 {name}: {e}")
+                logger.error(f"处理失败 {rel if recursive else name}: {e}")
+                fail_count += 1
+                fail_list.append(rel if recursive else name)
 
             current = idx
             root.after(0, lambda c=current, t=total: progress_bar.config(
                 value=c, text=f"{c} / {t}"))
 
         logger.header("══════ 处理完成 ══════")
+        logger.info(f"总计 {total} 张")
+        logger.success(f"成功 {success_count} 张")
+        if fail_count:
+            logger.error(f"失败 {fail_count} 张：{', '.join(fail_list)}")
         root.after(0, lambda: progress_bar.config(text="完成"))
+        root.after(0, restore_button)
+
+    run_btn.config(text="取消", state="normal", command=cancel_event.set)
 
     thread = threading.Thread(target=process)
     thread.daemon = True
