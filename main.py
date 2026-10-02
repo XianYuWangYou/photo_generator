@@ -403,7 +403,7 @@ def create_gui():
     main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
     control_frame = tk.Frame(main_frame)
-    control_frame.pack(fill=tk.X, pady=(0, 10))
+    control_frame.pack(fill=tk.X, pady=(0, 2))
     control_frame.grid_columnconfigure(0, weight=1)
     control_frame.grid_columnconfigure(1, weight=3)
     control_frame.grid_columnconfigure(2, weight=1)
@@ -453,7 +453,7 @@ def create_gui():
     tk.Button(control_frame, text="开始处理", width=12,
               command=lambda: start_processing(source_path.get(), output_path.get(),
                                                logger, progress_bar, root)
-              ).grid(row=2, column=0, columnspan=4, pady=10, sticky="ew")
+              ).grid(row=2, column=0, columnspan=4, pady=5, sticky="ew")
 
     logger.pack(fill=tk.BOTH, expand=True)
 
