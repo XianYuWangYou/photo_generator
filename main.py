@@ -429,7 +429,7 @@ def create_gui():
     config = load_config()
     root = tkinterdnd2.Tk()
     root.title("一键水印工具  By:咸鱼网友@52pojie.cn")
-    root.geometry("300x600")
+    root.geometry("400x600")
     root.resizable(False, False)
 
     if os.path.exists(APP_ICON_PATH):
