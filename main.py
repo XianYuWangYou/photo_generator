@@ -300,24 +300,36 @@ class ProgressBar(tk.Canvas):
         self._maximum = 100
         self._text = ""
         self._h = height
+        self._radius = height // 2
         self._font = ("Microsoft YaHei", 9)
         self.bind("<Configure>", lambda e: self._redraw())
+
+    def _round_rect(self, x1, y1, x2, y2, r, **opts):
+        r = min(r, (x2 - x1) // 2, (y2 - y1) // 2)
+        points = [x1+r, y1, x2-r, y1, x2, y1, x2, y1+r,
+                  x2, y2-r, x2, y2, x2-r, y2, x1+r, y2,
+                  x1, y2, x1, y2-r, x1, y1+r, x1, y1]
+        return self.create_polygon(points, smooth=True, **opts)
 
     def _redraw(self):
         self.delete("all")
         w = self.winfo_width()
 
-        self.create_rectangle(2, 2, w, self._h, fill="#e0e0e0", outline="#c0c0c0", width=1)
+        self._round_rect(1, 1, w - 1, self._h - 1, self._radius,
+                         fill="#e5e7eb", outline="#d1d5db", width=1)
 
         if self._maximum > 0:
             ratio = min(self._value / self._maximum, 1.0)
             fill_w = int((w - 2) * ratio)
             if fill_w > 0:
-                self.create_rectangle(2, 2, 2 + fill_w, self._h,
-                                      fill="#21A366", outline="")
+                self._round_rect(1, 1, 1 + fill_w, self._h - 1, self._radius,
+                                 fill="#10b981", outline="")
+                if fill_w > self._radius * 2:
+                    self._round_rect(1, 1, 1 + fill_w, self._h // 2, self._radius,
+                                     fill="#34d399", outline="")
 
         self.create_text(w // 2, self._h // 2,
-                         text=self._text, fill="#333333", font=self._font)
+                         text=self._text, fill="#1f2937", font=self._font)
 
     def config(self, **kwargs):
         if "value" in kwargs:
@@ -416,31 +428,36 @@ class LogWidget(ttk.LabelFrame):
 def create_gui():
     config = load_config()
     root = tkinterdnd2.Tk()
-    root.title("一键水印工具 By:咸鱼网友@52pojie.cn")
-    root.geometry("350x560")
+    root.title("一键水印工具  By:咸鱼网友@52pojie.cn")
+    root.geometry("300x600")
+    root.resizable(False, False)
 
     if os.path.exists(APP_ICON_PATH):
         root.iconbitmap(APP_ICON_PATH)
 
     main_frame = tk.Frame(root)
-    main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+    main_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=14)
 
     control_frame = tk.Frame(main_frame)
-    control_frame.pack(fill=tk.X, pady=(0, 2))
-    control_frame.grid_columnconfigure(0, weight=1)
-    control_frame.grid_columnconfigure(1, weight=3)
-    control_frame.grid_columnconfigure(2, weight=1)
-    control_frame.grid_columnconfigure(3, weight=1)
+    control_frame.pack(fill=tk.X)
+    control_frame.grid_columnconfigure(0, weight=0)
+    control_frame.grid_columnconfigure(1, weight=1)
+    control_frame.grid_columnconfigure(2, weight=0)
+    control_frame.grid_columnconfigure(3, weight=0)
 
     browse_icon = os.path.join(BASE_DIR, "data", "ico", "browse.png")
     open_icon = os.path.join(BASE_DIR, "data", "ico", "open.png")
 
     logger = LogWidget(main_frame, root)
 
-    tk.Label(control_frame, text="图片源路径:").grid(row=0, column=0, sticky="w", pady=5)
+    tk.Label(control_frame, text="图片源:", font=("Microsoft YaHei", 9)).grid(
+        row=0, column=0, sticky="w", pady=6)
     source_path = tk.StringVar(value=config["input_dir"])
-    source_entry = tk.Entry(control_frame, textvariable=source_path)
-    source_entry.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
+    source_entry = tk.Entry(control_frame, textvariable=source_path,
+                            font=("Microsoft YaHei", 9), relief=tk.SOLID,
+                            borderwidth=1, highlightthickness=1,
+                            highlightbackground="#d1d5db", highlightcolor="#10b981")
+    source_entry.grid(row=0, column=1, padx=(6, 6), pady=6, sticky="ew")
 
     def on_drop(event):
         data = event.data.strip()
@@ -459,33 +476,43 @@ def create_gui():
     root.drop_target_register("DND_Files")
     root.dnd_bind("<<Drop>>", on_drop)
 
-    IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(source_path)).grid(row=0, column=2, padx=5, pady=5, sticky="ew")
-    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(source_path.get(), logger)).grid(row=0, column=3, padx=5, pady=5, sticky="ew")
+    IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(source_path)).grid(row=0, column=2, padx=2, pady=6, sticky="ew")
+    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(source_path.get(), logger)).grid(row=0, column=3, padx=(2, 0), pady=6, sticky="ew")
 
-    tk.Label(control_frame, text="处理后路径:").grid(row=1, column=0, sticky="w", pady=5)
+    tk.Label(control_frame, text="保存到:", font=("Microsoft YaHei", 9)).grid(
+        row=1, column=0, sticky="w", pady=6)
     output_path = tk.StringVar(value=config["output_dir"])
-    output_entry = tk.Entry(control_frame, textvariable=output_path)
-    output_entry.grid(row=1, column=1, padx=5, pady=5, sticky="ew")
+    output_entry = tk.Entry(control_frame, textvariable=output_path,
+                            font=("Microsoft YaHei", 9), relief=tk.SOLID,
+                            borderwidth=1, highlightthickness=1,
+                            highlightbackground="#d1d5db", highlightcolor="#10b981")
+    output_entry.grid(row=1, column=1, padx=(6, 6), pady=6, sticky="ew")
 
-    IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path)).grid(row=1, column=2, padx=5, pady=5, sticky="ew")
-    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), logger)).grid(row=1, column=3, padx=5, pady=5, sticky="ew")
+    IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path)).grid(row=1, column=2, padx=2, pady=6, sticky="ew")
+    IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), logger)).grid(row=1, column=3, padx=(2, 0), pady=6, sticky="ew")
 
     recursive_var = tk.BooleanVar(value=False)
-    tk.Checkbutton(control_frame, text="包含子目录", variable=recursive_var).grid(row=2, column=0, sticky="w", pady=(0, 5))
+    tk.Checkbutton(control_frame, text="包含子目录", variable=recursive_var,
+                   font=("Microsoft YaHei", 9), activebackground=root.cget("bg")
+                   ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
-    progress_frame = tk.Frame(main_frame)
-    progress_bar = ProgressBar(progress_frame)
+    ttk.Separator(main_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=12)
 
-    run_btn = tk.Button(control_frame, text="开始处理", width=12)
-    run_btn.grid(row=3, column=0, columnspan=4, pady=5, sticky="ew")
+    run_btn = tk.Button(main_frame, text="▶  开始处理", font=("Microsoft YaHei", 10, "bold"),
+                        fg="white", bg="#10b981", activebackground="#059669",
+                        activeforeground="white", relief=tk.FLAT,
+                        cursor="hand2", height=2, padx=12)
+    run_btn.pack(fill=tk.X, pady=(0, 8))
     run_btn.config(command=lambda: start_processing(
         source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
         source_path, output_path, recursive_var))
 
-    logger.pack(fill=tk.BOTH, expand=True)
-
-    progress_frame.pack(fill=tk.X, pady=(5, 0))
+    progress_frame = tk.Frame(main_frame)
+    progress_bar = ProgressBar(progress_frame)
+    progress_frame.pack(fill=tk.X, pady=(0, 8))
     progress_bar.pack(fill=tk.X)
+
+    logger.pack(fill=tk.BOTH, expand=True)
 
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
@@ -494,7 +521,8 @@ def create_gui():
 def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn, source_path, output_path, recursive_var):
     if run_btn.cget("text") == "取消":
         logger.info("正在取消...")
-        run_btn.config(state="disabled", text="正在取消...")
+        run_btn.config(state="disabled", text="正在取消...", bg="#6b7280",
+                       activebackground="#6b7280", fg="white")
         return
 
     recursive = recursive_var.get()
@@ -502,8 +530,10 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
 
     def restore_button():
         run_btn.config(
-            text="开始处理",
+            text="▶  开始处理",
             state="normal",
+            bg="#10b981", fg="white",
+            activebackground="#059669", activeforeground="white",
             command=lambda: start_processing(
                 source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
                 source_path, output_path, recursive_var))
@@ -594,7 +624,8 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
         root.after(0, lambda: progress_bar.config(text="完成"))
         root.after(0, restore_button)
 
-    run_btn.config(text="取消", state="normal", command=cancel_event.set)
+    run_btn.config(text="取消", state="normal", command=cancel_event.set,
+                   bg="#f59e0b", activebackground="#d97706", fg="white", activeforeground="white")
 
     thread = threading.Thread(target=process)
     thread.daemon = True
