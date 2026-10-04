@@ -10,6 +10,12 @@ import tkinterdnd2
 from tkinter import filedialog, ttk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
 # ====================== 配置与常量 ======================
 
 def get_base_path():
@@ -30,7 +36,7 @@ BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 MODEL_FONT_SIZE_RATIO = 31
 APP_ICON_PATH = os.path.join(BASE_DIR, "data", "app-icon.ico")
-SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".heic", ".heif")
 
 BRAND_ALIASES = {
     "nikon corporation": "nikon",
@@ -60,7 +66,7 @@ def load_config():
                 return json.load(f)
         except (json.JSONDecodeError, OSError):
             pass
-    return {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR}
+    return {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR, "jpeg_quality": 96}
 
 def save_config(config):
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
@@ -196,10 +202,11 @@ def _safe_font(size):
     except Exception:
         return ImageFont.load_default(size=size)
 
-def process_photo(img_path, save_path):
+def process_photo(img_path, save_path, quality=96):
     save_path = unique_output_path(save_path)
 
     with Image.open(img_path) as raw:
+        exif_data = raw.info.get('exif')
         origin = raw.convert("RGBA")
 
     w, h = origin.size
@@ -275,7 +282,7 @@ def process_photo(img_path, save_path):
         y = text_y + (base_size // 20)
         draw.text((x, y), param_text, font=font, fill=(50,50,50))
 
-    canvas.convert("RGB").save(save_path, quality=96)
+    canvas.convert("RGB").save(save_path, quality=quality, exif=exif_data)
     canvas.close()
     return save_path
 
@@ -429,7 +436,7 @@ def create_gui():
     config = load_config()
     root = tkinterdnd2.Tk()
     root.title("一键水印工具  By:咸鱼网友@52pojie.cn")
-    root.geometry("400x600")
+    root.geometry("350x600")
     root.resizable(False, False)
 
     if os.path.exists(APP_ICON_PATH):
@@ -491,10 +498,29 @@ def create_gui():
     IconButton(control_frame, icon_path=browse_icon, command=lambda: browse_directory(output_path)).grid(row=1, column=2, padx=2, pady=6, sticky="ew")
     IconButton(control_frame, icon_path=open_icon, command=lambda: open_directory(output_path.get(), logger)).grid(row=1, column=3, padx=(2, 0), pady=6, sticky="ew")
 
+    options_frame = tk.Frame(main_frame)
+    options_frame.pack(fill=tk.X, pady=(12, 0))
+    options_frame.grid_columnconfigure(2, weight=1)
+
     recursive_var = tk.BooleanVar(value=False)
-    tk.Checkbutton(control_frame, text="包含子目录", variable=recursive_var,
+    tk.Checkbutton(options_frame, text="包含子目录", variable=recursive_var,
                    font=("Microsoft YaHei", 9), activebackground=root.cget("bg")
-                   ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+                   ).grid(row=0, column=0, padx=(0, 12), sticky="w")
+
+    tk.Label(options_frame, text="质量:", font=("Microsoft YaHei", 9)).grid(row=0, column=1, sticky="w")
+    quality_var = tk.IntVar(value=config.get("jpeg_quality", 96))
+    quality_scale = tk.Scale(options_frame, from_=1, to=100, orient=tk.HORIZONTAL,
+                             variable=quality_var, showvalue=False, length=120,
+                             font=("Microsoft YaHei", 8), relief=tk.FLAT,
+                             highlightthickness=0)
+    quality_scale.grid(row=0, column=2, padx=(6, 4), sticky="ew")
+    quality_label = tk.Label(options_frame, text=str(quality_var.get()),
+                             font=("Microsoft YaHei", 9), width=3, anchor="e")
+    quality_label.grid(row=0, column=3)
+
+    def _on_quality_change(*_):
+        quality_label.config(text=str(quality_var.get()))
+    quality_var.trace_add("write", _on_quality_change)
 
     ttk.Separator(main_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=12)
 
@@ -505,7 +531,7 @@ def create_gui():
     run_btn.pack(fill=tk.X, pady=(0, 8))
     run_btn.config(command=lambda: start_processing(
         source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
-        source_path, output_path, recursive_var))
+        source_path, output_path, recursive_var, quality_var))
 
     progress_frame = tk.Frame(main_frame)
     progress_bar = ProgressBar(progress_frame)
@@ -516,9 +542,9 @@ def create_gui():
 
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
-    return root, source_path, output_path, logger, progress_bar
+    return root, source_path, output_path, logger, progress_bar, quality_var
 
-def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn, source_path, output_path, recursive_var):
+def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn, source_path, output_path, recursive_var, quality_var):
     if run_btn.cget("text") == "取消":
         logger.info("正在取消...")
         run_btn.config(state="disabled", text="正在取消...", bg="#6b7280",
@@ -536,7 +562,7 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
             activebackground="#059669", activeforeground="white",
             command=lambda: start_processing(
                 source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
-                source_path, output_path, recursive_var))
+                source_path, output_path, recursive_var, quality_var))
 
     def collect_files(src_dir, is_recursive):
         results = []
@@ -554,9 +580,11 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
         return results
 
     def process():
+        jpg_quality = quality_var.get()
         logger.header("══════ 开始处理 ══════")
         logger.info(f"源目录: {source_dir}")
         logger.info(f"输出目录: {output_dir}")
+        logger.info(f"JPEG 质量: {jpg_quality}")
         if recursive:
             logger.info("模式: 递归子目录")
 
@@ -604,7 +632,7 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
                 out_path = os.path.join(output_dir, name)
 
             try:
-                process_photo(in_path, out_path)
+                process_photo(in_path, out_path, quality=jpg_quality)
                 logger.success(f"已处理: {rel if recursive else name}")
                 success_count += 1
             except Exception as e:
@@ -636,11 +664,12 @@ def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn
 if __name__ == "__main__":
     config = load_config()
     os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
-    root, source_path, output_path, logger, progress_bar = create_gui()
+    root, source_path, output_path, logger, progress_bar, quality_var = create_gui()
 
     def save_config_on_exit():
         config["input_dir"] = source_path.get()
         config["output_dir"] = output_path.get()
+        config["jpeg_quality"] = quality_var.get()
         save_config(config)
         root.destroy()
 
