@@ -527,7 +527,7 @@ def create_gui():
     run_btn = tk.Button(main_frame, text="▶  开始处理", font=("Microsoft YaHei", 10, "bold"),
                         fg="white", bg="#10b981", activebackground="#059669",
                         activeforeground="white", relief=tk.FLAT,
-                        cursor="hand2", height=2, padx=12)
+                        cursor="hand2", height=1, padx=12)
     run_btn.pack(fill=tk.X, pady=(0, 8))
     run_btn.config(command=lambda: start_processing(
         source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
