@@ -1,5 +1,6 @@
 import os
 import sys
+import re
 import json
 import threading
 import subprocess
@@ -120,6 +121,51 @@ def get_brand_info(make):
     logo_path = _get_logo_path(brand)
     return (brand, logo_path)
 
+def _ratio_value(tag):
+    values = tag.values
+    if not values:
+        return 0.0
+    first = values[0]
+    if hasattr(first, "num") and hasattr(first, "den"):
+        den = first.den
+        return first.num / den if den != 0 else 0.0
+    if len(values) >= 2 and isinstance(values[1], (int, float)):
+        den = values[1]
+        return values[0] / den if den != 0 else 0.0
+    try:
+        return float(first)
+    except (TypeError, ValueError):
+        return 0.0
+
+def _ratio_nd(tag):
+    values = tag.values
+    if not values:
+        return 0, 1
+    first = values[0]
+    if hasattr(first, "num") and hasattr(first, "den"):
+        return first.num, first.den
+    if len(values) >= 2:
+        return values[0], values[1]
+    try:
+        return int(first), 1
+    except (TypeError, ValueError):
+        return 0, 1
+
+def _gps_to_degrees(tag):
+    values = tag.values
+    components = []
+    if len(values) == 3 and all(hasattr(v, "num") and hasattr(v, "den") for v in values):
+        for v in values:
+            components.append(v.num / v.den if v.den != 0 else 0.0)
+    elif len(values) >= 6:
+        for i in range(3):
+            num, den = values[i * 2], values[i * 2 + 1]
+            components.append(num / den if den != 0 else 0.0)
+    else:
+        return 0.0
+    d, m, s = components
+    return d + m / 60 + s / 3600
+
 def get_exif_param(img_path):
     with open(img_path, "rb") as f:
         tags = exifread.process_file(f, details=False)
@@ -131,20 +177,23 @@ def get_exif_param(img_path):
     info["make"] = make
     
     if make and model:
-        if make.lower() in model.lower():
-            model = " ".join(model.replace(make, "").strip().split())
+        model_lower = model.lower()
+        for word in make.lower().split():
+            if len(word) > 2 and word in model_lower:
+                model = re.sub(re.escape(word), "", model, flags=re.IGNORECASE)
+        model = " ".join(model.strip().split())
         if not model:
             model = str(tags.get("Image Model", ""))
     info["model"] = model
     
     fnum_tag = tags.get("EXIF FNumber")
     if fnum_tag:
-        val = fnum_tag.values[0].num / fnum_tag.values[0].den
+        val = _ratio_value(fnum_tag)
         info["aperture"] = f"f/{val:.1f}"
         
     exp_tag = tags.get("EXIF ExposureTime")
     if exp_tag:
-        n, d = exp_tag.values[0].num, exp_tag.values[0].den
+        n, d = _ratio_nd(exp_tag)
         info["shutter"] = f"1/{d}s" if n == 1 else f"{n/d:.2f}s"
         
     iso_tag = tags.get("EXIF ISOSpeedRatings")
@@ -172,13 +221,8 @@ def get_exif_param(img_path):
     
     if lat_tag and lon_tag and lat_ref and lon_ref:
         try:
-            def convert_to_degrees(value):
-                d = float(value.values[0].num) / float(value.values[0].den)
-                m = float(value.values[1].num) / float(value.values[1].den)
-                s = float(value.values[2].num) / float(value.values[2].den)
-                return d + m / 60 + s / 3600
-            lat = convert_to_degrees(lat_tag)
-            lon = convert_to_degrees(lon_tag)
+            lat = _gps_to_degrees(lat_tag)
+            lon = _gps_to_degrees(lon_tag)
             if str(lat_ref) == "S": lat = -lat
             if str(lon_ref) == "W": lon = -lon
             info["location"] = f"{lat:.6f}, {lon:.6f}"
@@ -187,7 +231,7 @@ def get_exif_param(img_path):
 
     focal_tag = tags.get("EXIF FocalLength")
     if focal_tag:
-        val = focal_tag.values[0].num / focal_tag.values[0].den
+        val = _ratio_value(focal_tag)
         info["focal"] = f"{val:.1f}mm"
     else:
         info["focal"] = "0mm"
@@ -282,7 +326,10 @@ def process_photo(img_path, save_path, quality=96):
         y = text_y + (base_size // 20)
         draw.text((x, y), param_text, font=font, fill=(50,50,50))
 
-    canvas.convert("RGB").save(save_path, quality=quality, exif=exif_data)
+    save_kwargs = {"quality": quality}
+    if exif_data:
+        save_kwargs["exif"] = exif_data
+    canvas.convert("RGB").save(save_path, **save_kwargs)
     canvas.close()
     return save_path
 
