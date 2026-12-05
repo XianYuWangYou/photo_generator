@@ -17,8 +17,6 @@ try:
 except ImportError:
     pass
 
-# ====================== 配置与常量 ======================
-
 def get_base_path():
     if getattr(sys, 'frozen', False):
         root_dir = os.path.dirname(sys.executable)
@@ -30,11 +28,15 @@ def get_base_path():
 
 BASE_DIR = get_base_path()
 
-INPUT_DIR = os.path.join(BASE_DIR, "input")
-OUTPUT_DIR = os.path.join(BASE_DIR, "output")
+# 打包后 BASE_DIR 是临时解包目录（退出即删），可写数据必须落在 exe 同级
+APP_DIR = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else BASE_DIR
+
+INPUT_DIR = os.path.join(APP_DIR, "input")
+OUTPUT_DIR = os.path.join(APP_DIR, "output")
 FONT_NORMAL_PATH = os.path.join(BASE_DIR, "data/fonts", "等线.ttf")
 BRAND_LOGO_DIR = os.path.join(BASE_DIR, "data", "logos")
-CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+DEFAULT_CONFIG = {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR, "jpeg_quality": 96}
 MODEL_FONT_SIZE_RATIO = 31
 APP_ICON_PATH = os.path.join(BASE_DIR, "data", "app-icon.ico")
 SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".heic", ".heif")
@@ -58,20 +60,44 @@ BRAND_ALIASES = {
 
 _brand_logo_cache = None
 
-# ====================== 工具函数 ======================
-
 def load_config():
-    if os.path.exists(CONFIG_FILE):
+    config = dict(DEFAULT_CONFIG)
+    if not os.path.exists(CONFIG_FILE):
+        return config
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            for key in DEFAULT_CONFIG:
+                if key in loaded:
+                    config[key] = loaded[key]
+    except (json.JSONDecodeError, OSError):
+        # 损坏的配置留档，下次启动用默认值，避免用户设置被静默清空
         try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, OSError):
+            os.replace(CONFIG_FILE, CONFIG_FILE + ".bak")
+        except OSError:
             pass
-    return {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR, "jpeg_quality": 96}
+        return config
+
+    try:
+        config["jpeg_quality"] = max(1, min(100, int(config["jpeg_quality"])))
+    except (TypeError, ValueError):
+        config["jpeg_quality"] = DEFAULT_CONFIG["jpeg_quality"]
+    return config
 
 def save_config(config):
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-        json.dump(config, f, indent=4)
+    tmp_path = CONFIG_FILE + ".tmp"
+    try:
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            json.dump(config, f, indent=4, ensure_ascii=False)
+        os.replace(tmp_path, CONFIG_FILE)
+        return True
+    except (OSError, TypeError, ValueError):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
 
 def open_directory(path, logger):
     abs_path = os.path.abspath(path)
@@ -100,8 +126,6 @@ def unique_output_path(save_path):
         if not os.path.exists(candidate):
             return candidate
         i += 1
-
-# ====================== 核心业务逻辑 ======================
 
 def _get_logo_path(brand_name):
     global _brand_logo_cache
@@ -170,12 +194,13 @@ def get_exif_param(img_path):
     with open(img_path, "rb") as f:
         tags = exifread.process_file(f, details=False)
         
-    info = {"model": "Unknown", "aperture": "f/0", "shutter": "0s", "iso": "ISO0", "location": "", "datetime": ""}
-    
+    info = {"make": "", "model": "Unknown", "aperture": "f/0", "shutter": "0s",
+            "iso": "ISO0", "location": "", "datetime": ""}
+
     make = str(tags.get("Image Make", ""))
     model = str(tags.get("Image Model", ""))
     info["make"] = make
-    
+
     if make and model:
         model_lower = model.lower()
         for word in make.lower().split():
@@ -277,6 +302,8 @@ def process_photo(img_path, save_path, quality=96):
     brand_width = 0
     brand_gap = base_size // 30
     model_font = _safe_font(base_size // MODEL_FONT_SIZE_RATIO)
+    brand_font = None
+    brand_bbox = None
     brand_logo = None
 
     if logo_path:
@@ -286,11 +313,11 @@ def process_photo(img_path, save_path, quality=96):
         width_ratio = target_height / brand_logo.height
         target_width = int(brand_logo.width * width_ratio)
         brand_logo = brand_logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
-        brand_width, brand_height = target_width, target_height
+        brand_width = target_width
     elif brand_name:
-        font = _safe_font(base_size // 19)
-        bbox = draw.textbbox((0, 0), brand_name, font=font)
-        brand_width, brand_height = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        brand_font = _safe_font(base_size // 19)
+        brand_bbox = draw.textbbox((0, 0), brand_name, font=brand_font)
+        brand_width = brand_bbox[2] - brand_bbox[0]
 
     model_bbox = draw.textbbox((0, 0), model_text, font=model_font)
     model_width = model_bbox[2] - model_bbox[0]
@@ -302,10 +329,8 @@ def process_photo(img_path, save_path, quality=96):
     if brand_logo:
         canvas.paste(brand_logo, (start_x, text_y), brand_logo)
         brand_logo.close()
-    elif brand_name:
-        font = _safe_font(base_size // 19)
-        brand_bbox = draw.textbbox((0, 0), brand_name, font=font)
-        draw.text((start_x, text_y - brand_bbox[1]), brand_name, font=font, fill=(50,50,50))
+    elif brand_bbox:
+        draw.text((start_x, text_y - brand_bbox[1]), brand_name, font=brand_font, fill=(50,50,50))
 
     model_x = start_x + brand_width + brand_gap
     draw.text((model_x, text_y - model_y_offset), model_text, font=model_font, fill=(0,0,0))
@@ -329,11 +354,20 @@ def process_photo(img_path, save_path, quality=96):
     save_kwargs = {"quality": quality}
     if exif_data:
         save_kwargs["exif"] = exif_data
-    canvas.convert("RGB").save(save_path, **save_kwargs)
+    rgb = canvas.convert("RGB")
     canvas.close()
+    try:
+        rgb.save(save_path, **save_kwargs)
+    except Exception:
+        # 半截文件会被后续 unique_output_path 当成已存在，必须删掉
+        try:
+            os.remove(save_path)
+        except OSError:
+            pass
+        raise
+    finally:
+        rgb.close()
     return save_path
-
-# ====================== GUI 交互 ======================
 
 class IconButton(tk.Button):
     def __init__(self, parent, icon_path, size=(24, 24), **kwargs):
@@ -398,7 +432,6 @@ class ProgressBar(tk.Canvas):
 
 class LogWidget(ttk.LabelFrame):
     def __init__(self, parent, root, **kwargs):
-        # kwargs.setdefault("text", "日志输出")
         kwargs.setdefault("padding", (0, 0))
         super().__init__(parent, **kwargs)
         self.root = root
@@ -426,33 +459,34 @@ class LogWidget(ttk.LabelFrame):
         self.text.tag_configure("ERROR", foreground="#f48771")
         self.text.tag_configure("HEADER", foreground="#569cd6")
 
-    def _write(self, tag, level, message):
-        ts = datetime.now().strftime("%H:%M:%S")
-        self.text.config(state=tk.NORMAL)
-        self.text.insert(tk.END, f"[{ts}] ", "TIME")
-        self.text.insert(tk.END, f"[{level}] ", tag)
-        self.text.insert(tk.END, f"{message}\n", tag)
-        self.text.see(tk.END)
-        self.text.config(state=tk.DISABLED)
+    def _write(self, level, message):
+        tag = level if level in ("INFO", "SUCCESS", "WARN", "ERROR", "HEADER") else "INFO"
+        try:
+            self.text.config(state=tk.NORMAL)
+            if level == "HEADER":
+                self.text.insert(tk.END, f"{message}\n", "HEADER")
+            else:
+                ts = datetime.now().strftime("%H:%M:%S")
+                self.text.insert(tk.END, f"[{ts}] ", "TIME")
+                self.text.insert(tk.END, f"[{level}] ", tag)
+                self.text.insert(tk.END, f"{message}\n", tag)
+            self.text.see(tk.END)
+            self.text.config(state=tk.DISABLED)
+        except tk.TclError:
+            # 窗口已销毁时日志写不进去，静默降级
+            pass
 
     def append_log(self, message, level="INFO"):
-        tag_map = {"INFO": "INFO", "SUCCESS": "SUCCESS", "WARN": "WARN",
-                   "ERROR": "ERROR", "HEADER": "HEADER"}
-        tag = tag_map.get(level, "INFO")
-
         def _do():
-            if level == "HEADER":
-                self.text.config(state=tk.NORMAL)
-                self.text.insert(tk.END, f"{message}\n", "HEADER")
-                self.text.see(tk.END)
-                self.text.config(state=tk.DISABLED)
-            else:
-                self._write(tag, level, message)
+            self._write(level, message)
 
-        if threading.current_thread() is threading.main_thread():
-            _do()
-        else:
-            self.root.after(0, _do)
+        try:
+            if threading.current_thread() is threading.main_thread():
+                _do()
+            else:
+                self.root.after(0, _do)
+        except tk.TclError:
+            pass
 
     def info(self, message):
         self.append_log(message, "INFO")
@@ -471,16 +505,21 @@ class LogWidget(ttk.LabelFrame):
 
     def clear(self):
         def _do():
-            self.text.config(state=tk.NORMAL)
-            self.text.delete("1.0", tk.END)
-            self.text.config(state=tk.DISABLED)
-        if threading.current_thread() is threading.main_thread():
-            _do()
-        else:
-            self.root.after(0, _do)
+            try:
+                self.text.config(state=tk.NORMAL)
+                self.text.delete("1.0", tk.END)
+                self.text.config(state=tk.DISABLED)
+            except tk.TclError:
+                pass
+        try:
+            if threading.current_thread() is threading.main_thread():
+                _do()
+            else:
+                self.root.after(0, _do)
+        except tk.TclError:
+            pass
 
-def create_gui():
-    config = load_config()
+def create_gui(config):
     root = tkinterdnd2.Tk()
     root.title("一键水印工具  By:咸鱼网友@52pojie.cn")
     root.geometry("350x600")
@@ -576,9 +615,6 @@ def create_gui():
                         activeforeground="white", relief=tk.FLAT,
                         cursor="hand2", height=1, padx=12)
     run_btn.pack(fill=tk.X, pady=(0, 8))
-    run_btn.config(command=lambda: start_processing(
-        source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
-        source_path, output_path, recursive_var, quality_var))
 
     progress_frame = tk.Frame(main_frame)
     progress_bar = ProgressBar(progress_frame)
@@ -589,136 +625,142 @@ def create_gui():
 
     root.grid_rowconfigure(0, weight=1)
     root.grid_columnconfigure(0, weight=1)
-    return root, source_path, output_path, logger, progress_bar, quality_var
+    return root, source_path, output_path, logger, progress_bar, quality_var, recursive_var, run_btn
 
-def start_processing(source_dir, output_dir, logger, progress_bar, root, run_btn, source_path, output_path, recursive_var, quality_var):
-    if run_btn.cget("text") == "取消":
-        logger.info("正在取消...")
-        run_btn.config(state="disabled", text="正在取消...", bg="#6b7280",
-                       activebackground="#6b7280", fg="white")
-        return
+class ProcessJob:
+    """一次批量处理任务；run() 跑在后台线程，界面更新统一调度回主线程。"""
 
-    recursive = recursive_var.get()
-    cancel_event = threading.Event()
+    def __init__(self, app, source_dir, output_dir, recursive, jpg_quality):
+        self.app = app
+        self.source_dir = source_dir
+        self.output_dir = output_dir
+        self.recursive = recursive
+        self.jpg_quality = jpg_quality
+        self.cancel_event = threading.Event()
 
-    def restore_button():
-        run_btn.config(
-            text="▶  开始处理",
-            state="normal",
-            bg="#10b981", fg="white",
-            activebackground="#059669", activeforeground="white",
-            command=lambda: start_processing(
-                source_path.get(), output_path.get(), logger, progress_bar, root, run_btn,
-                source_path, output_path, recursive_var, quality_var))
+    def post(self, func, *args, **kwargs):
+        try:
+            self.app.root.after(0, lambda: func(*args, **kwargs))
+        except tk.TclError:
+            pass
 
-    def collect_files(src_dir, is_recursive):
+    def collect_files(self):
         results = []
-        if is_recursive:
-            for root_dir, _, files in os.walk(src_dir):
-                for name in files:
-                    full = os.path.join(root_dir, name)
+        if self.recursive:
+            for root_dir, _, names in os.walk(self.source_dir):
+                for name in names:
                     if os.path.splitext(name)[1].lower() in SUPPORTED_EXTS:
-                        results.append(full)
+                        results.append(os.path.join(root_dir, name))
         else:
-            for name in os.listdir(src_dir):
-                full = os.path.join(src_dir, name)
+            for name in os.listdir(self.source_dir):
+                full = os.path.join(self.source_dir, name)
                 if os.path.isfile(full) and os.path.splitext(name)[1].lower() in SUPPORTED_EXTS:
                     results.append(full)
         return results
 
-    def process():
-        jpg_quality = quality_var.get()
-        logger.header("══════ 开始处理 ══════")
-        logger.info(f"源目录: {source_dir}")
-        logger.info(f"输出目录: {output_dir}")
-        logger.info(f"JPEG 质量: {jpg_quality}")
-        if recursive:
-            logger.info("模式: 递归子目录")
+    def run(self):
+        app = self.app
+        log = app.logger
+        log.header("══════ 开始处理 ══════")
+        log.info(f"源目录: {self.source_dir}")
+        log.info(f"输出目录: {self.output_dir}")
+        log.info(f"JPEG 质量: {self.jpg_quality}")
+        if self.recursive:
+            log.info("模式: 递归子目录")
 
-        if not os.path.exists(source_dir):
-            logger.error("源目录不存在")
-            root.after(0, lambda: progress_bar.config(text="就绪"))
-            root.after(0, restore_button)
+        if not os.path.isdir(self.source_dir):
+            log.error("源目录不存在")
+            self.post(app.progress.config, text="就绪")
+            self.post(app.reset_button)
             return
 
         try:
-            os.makedirs(output_dir, exist_ok=True)
-        except Exception as e:
-            logger.error(f"无法创建输出目录: {e}")
-            root.after(0, lambda: progress_bar.config(text="就绪"))
-            root.after(0, restore_button)
+            os.makedirs(self.output_dir, exist_ok=True)
+        except OSError as e:
+            log.error(f"无法创建输出目录: {e}")
+            self.post(app.progress.config, text="就绪")
+            self.post(app.reset_button)
             return
 
-        files_to_process = collect_files(source_dir, recursive)
-
-        if not files_to_process:
-            logger.warning(f"没有找到图片文件 ({'/'.join(e[1:] for e in SUPPORTED_EXTS)})")
-            root.after(0, lambda: progress_bar.config(text="就绪"))
-            root.after(0, restore_button)
+        files = self.collect_files()
+        if not files:
+            log.warning(f"没有找到图片文件 ({'/'.join(e[1:] for e in SUPPORTED_EXTS)})")
+            self.post(app.progress.config, text="就绪")
+            self.post(app.reset_button)
             return
 
-        total = len(files_to_process)
-        logger.info(f"找到 {total} 个文件待处理")
-        root.after(0, lambda: progress_bar.config(maximum=total, value=0, text=f"0 / {total}"))
+        total = len(files)
+        log.info(f"找到 {total} 个文件待处理")
+        self.post(app.progress.config, maximum=total, value=0, text=f"0 / {total}")
 
         success_count = 0
-        fail_count = 0
         fail_list = []
-
-        for idx, in_path in enumerate(files_to_process, 1):
-            if cancel_event.is_set():
-                logger.warning("已取消处理")
+        for idx, in_path in enumerate(files, 1):
+            if self.cancel_event.is_set():
+                log.warning("已取消处理")
                 break
-
             name = os.path.basename(in_path)
-            if recursive:
-                rel = os.path.relpath(in_path, source_dir)
-                out_path = os.path.join(output_dir, rel)
-                os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            else:
-                out_path = os.path.join(output_dir, name)
-
+            rel = os.path.relpath(in_path, self.source_dir) if self.recursive else name
+            out_path = os.path.join(self.output_dir, rel)
             try:
-                process_photo(in_path, out_path, quality=jpg_quality)
-                logger.success(f"已处理: {rel if recursive else name}")
+                process_photo(in_path, out_path, quality=self.jpg_quality)
+                log.success(f"已处理: {rel}")
                 success_count += 1
             except Exception as e:
-                logger.error(f"处理失败 {rel if recursive else name}: {e}")
-                fail_count += 1
-                fail_list.append(rel if recursive else name)
+                log.error(f"处理失败 {rel}: {e}")
+                fail_list.append(rel)
+            self.post(app.progress.config, value=idx, text=f"{idx} / {total}")
 
-            current = idx
-            root.after(0, lambda c=current, t=total: progress_bar.config(
-                value=c, text=f"{c} / {t}"))
+        log.header("══════ 处理完成 ══════")
+        log.info(f"总计 {total} 张")
+        log.success(f"成功 {success_count} 张")
+        if fail_list:
+            log.error(f"失败 {len(fail_list)} 张：{', '.join(fail_list)}")
+        self.post(app.progress.config, text="完成")
+        self.post(app.reset_button)
 
-        logger.header("══════ 处理完成 ══════")
-        logger.info(f"总计 {total} 张")
-        logger.success(f"成功 {success_count} 张")
-        if fail_count:
-            logger.error(f"失败 {fail_count} 张：{', '.join(fail_list)}")
-        root.after(0, lambda: progress_bar.config(text="完成"))
-        root.after(0, restore_button)
 
-    run_btn.config(text="取消", state="normal", command=cancel_event.set,
-                   bg="#f59e0b", activebackground="#d97706", fg="white", activeforeground="white")
+class App:
+    def __init__(self):
+        self.config = load_config()
+        (self.root, self.source_path, self.output_path, self.logger,
+         self.progress, self.quality_var, self.recursive_var, self.run_btn) = create_gui(self.config)
+        self.job = None
+        self.run_btn.config(command=self.toggle_run)
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-    thread = threading.Thread(target=process)
-    thread.daemon = True
-    thread.start()
+    def toggle_run(self):
+        if self.job and not self.job.cancel_event.is_set():
+            self.logger.info("正在取消...")
+            self.run_btn.config(state="disabled", text="正在取消...", bg="#6b7280",
+                                activebackground="#6b7280", fg="white")
+            self.job.cancel_event.set()
+            return
+        self.job = ProcessJob(self, self.source_path.get(), self.output_path.get(),
+                              self.recursive_var.get(), self.quality_var.get())
+        self.run_btn.config(text="取消", state="normal", bg="#f59e0b",
+                            activebackground="#d97706", fg="white", activeforeground="white")
+        threading.Thread(target=self.job.run, daemon=True).start()
 
-# ====================== 主入口 ======================
+    def reset_button(self):
+        self.job = None
+        self.run_btn.config(text="▶  开始处理", state="normal", bg="#10b981", fg="white",
+                            activebackground="#059669", activeforeground="white",
+                            command=self.toggle_run)
+
+    def on_close(self):
+        self.config["input_dir"] = self.source_path.get()
+        self.config["output_dir"] = self.output_path.get()
+        self.config["jpeg_quality"] = self.quality_var.get()
+        if not save_config(self.config):
+            self.logger.warning("配置保存失败，下次启动将使用默认设置")
+        self.root.destroy()
+
+
+def main():
+    os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
+    App().root.mainloop()
+
 
 if __name__ == "__main__":
-    config = load_config()
-    os.makedirs(BRAND_LOGO_DIR, exist_ok=True)
-    root, source_path, output_path, logger, progress_bar, quality_var = create_gui()
-
-    def save_config_on_exit():
-        config["input_dir"] = source_path.get()
-        config["output_dir"] = output_path.get()
-        config["jpeg_quality"] = quality_var.get()
-        save_config(config)
-        root.destroy()
-
-    root.protocol("WM_DELETE_WINDOW", save_config_on_exit)
-    root.mainloop()
+    main()
