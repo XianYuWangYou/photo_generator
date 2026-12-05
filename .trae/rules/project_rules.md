@@ -17,6 +17,7 @@
 - 支持格式以 `SUPPORTED_EXTS` 为准（jpg/jpeg/png/bmp/webp/heic/heif）。
 - 输出同名文件已存在时用 `unique_output_path` 追加 `_1`、`_2`，绝不覆盖。
 - 品牌 Logo 按 `data/logos/<品牌小写名>.png` 自动加载，别名映射在 `BRAND_ALIASES`。
+- 自动更新：启动时后台拉取 `update.json`（Gitee 优先、GitHub 兜底）比对版本；这是唯一允许的联网行为，源码运行只提示下载、不替换自身，打包版校验 sha256 后由批处理重启替换。
 - 配置读写必须原子落盘（临时文件 + 替换）；加载失败要备份 `.bak`，不能静默丢弃。
 - 后台线程不得直接碰 Tk 控件或 `tk.Variable`，一律用 `root.after(0, ...)`；日志统一走 `LogWidget`，不 `print`。
 

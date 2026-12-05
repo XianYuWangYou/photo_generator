@@ -27,6 +27,8 @@ MANIFEST_FILE = ROOT / "update.json"
 EXE_PATH = ROOT / "dist" / f"{APP_NAME}.exe"
 ICON_PATH = ROOT / "data" / "app-icon.ico"
 DATA_DIR = ROOT / "data"
+# 打进 exe 的版本号来自构建目录，避免为打包提前改动仓库里的 version.txt
+BUILD_VERSION_FILE = ROOT / "build" / "version.txt"
 
 GITEE_REPO = "xianyuwangyou/photo_generator"
 GITHUB_REPO = "XianYuWangYou/photo_generator"
@@ -168,6 +170,8 @@ def build_command():
         str(ICON_PATH),
         "--add-data",
         f"{DATA_DIR}{os.pathsep}data",
+        "--add-data",
+        f"{BUILD_VERSION_FILE}{os.pathsep}.",
         "--collect-all",
         "tkinterdnd2",
         "--collect-all",
@@ -178,12 +182,17 @@ def build_command():
     ]
 
 
-def build_exe():
+def build_exe(version=None):
     if not ENTRY_FILE.exists():
         raise ReleaseError(f"入口文件不存在：{ENTRY_FILE}")
     if not ICON_PATH.exists():
         raise ReleaseError(f"图标不存在：{ICON_PATH}")
+    if not version:
+        if not VERSION_FILE.exists():
+            raise ReleaseError(f"版本文件不存在：{VERSION_FILE}")
+        version = VERSION_FILE.read_text(encoding="utf-8").strip()
     (ROOT / "build").mkdir(exist_ok=True)
+    BUILD_VERSION_FILE.write_text(version + "\n", encoding="utf-8")
     cmd = build_command()
     print("执行打包：", " ".join(cmd))
     proc = subprocess.run(cmd, cwd=str(ROOT))
@@ -476,7 +485,7 @@ def main():
             return 1
 
     if not args.skip_build:
-        build_exe()
+        build_exe(version)
     if not EXE_PATH.exists():
         raise ReleaseError(f"找不到打包产物：{EXE_PATH}")
 

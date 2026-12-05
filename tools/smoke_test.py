@@ -158,6 +158,33 @@ def run_cases(app, tmp):
         assert not Path(str(config_file) + ".tmp").exists()
         assert config_file.read_text(encoding="utf-8") == before
 
+    @check("版本号解析、比较与读取")
+    def _versions():
+        assert app.parse_version("v1.2.3") == (1, 2, 3)
+        assert app.parse_version("1.0.1\n") == (1, 0, 1)
+        assert app.parse_version("abc") is None
+        assert app.format_version((2, 0, 0)) == "2.0.0"
+        assert app.is_newer_version("1.0.2", (1, 0, 1)) is True
+        assert app.is_newer_version("1.0.1", (1, 0, 1)) is False
+        assert app.is_newer_version("bad", (1, 0, 1)) is False
+        current = app.get_current_version()
+        assert app.format_version(current) == Path(app.VERSION_FILE).read_text(encoding="utf-8").strip()
+
+    @check("更新包哈希校验与下载失败兜底")
+    def _update():
+        import hashlib
+
+        sample = tmp / "sample.bin"
+        sample.write_bytes(b"photo")
+        assert app.sha256_of(str(sample)) == hashlib.sha256(b"photo").hexdigest()
+        try:
+            app.download_update({"downloads": {}, "asset": {}}, str(tmp))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("缺少下载地址时未报错")
+        assert not (tmp / "PhotoGenerator_update.exe.part").exists()
+
     @check("同名输出自动追加序号")
     def _unique():
         target = tmp / "out" / "a.jpg"

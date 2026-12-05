@@ -1,14 +1,19 @@
 import os
 import sys
 import re
+import ssl
 import json
+import hashlib
+import tempfile
 import threading
 import subprocess
+import urllib.request
+import webbrowser
 from datetime import datetime
 import exifread
 import tkinter as tk
 import tkinterdnd2
-from tkinter import filedialog, ttk
+from tkinter import filedialog, ttk, messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 try:
@@ -40,6 +45,14 @@ DEFAULT_CONFIG = {"input_dir": INPUT_DIR, "output_dir": OUTPUT_DIR, "jpeg_qualit
 MODEL_FONT_SIZE_RATIO = 31
 APP_ICON_PATH = os.path.join(BASE_DIR, "data", "app-icon.ico")
 SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".heic", ".heif")
+
+VERSION_FILE = os.path.join(BASE_DIR, "version.txt")
+# 与 tools/release.py 生成的 update.json 里 manifest 地址保持一致：Gitee 优先，GitHub 兜底
+UPDATE_MANIFEST_URLS = (
+    "https://gitee.com/xianyuwangyou/photo_generator/raw/main/update.json",
+    "https://raw.githubusercontent.com/XianYuWangYou/photo_generator/main/update.json",
+)
+UPDATE_USER_AGENT = "PhotoGenerator-Updater"
 
 BRAND_ALIASES = {
     "nikon corporation": "nikon",
@@ -98,6 +111,120 @@ def save_config(config):
         except OSError:
             pass
         return False
+
+def parse_version(text):
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(text).strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+def format_version(version):
+    return ".".join(str(part) for part in version)
+
+def get_current_version():
+    try:
+        with open(VERSION_FILE, "r", encoding="utf-8") as f:
+            version = parse_version(f.read())
+    except OSError:
+        version = None
+    return version or (0, 0, 0)
+
+def is_newer_version(remote_version, current_version):
+    remote = parse_version(remote_version)
+    return bool(remote and remote > current_version)
+
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+def _open_url(url, timeout):
+    request = urllib.request.Request(url, headers={"User-Agent": UPDATE_USER_AGENT})
+    return urllib.request.urlopen(request, timeout=timeout, context=_ssl_context())
+
+def fetch_update_manifest(timeout=6):
+    last_error = None
+    for url in UPDATE_MANIFEST_URLS:
+        try:
+            with _open_url(url, timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            if isinstance(data, dict):
+                return data, None
+            last_error = ValueError("更新清单格式不正确")
+        except Exception as exc:
+            last_error = exc
+    return None, last_error
+
+def find_available_update(current_version, timeout=6):
+    manifest, error = fetch_update_manifest(timeout)
+    if manifest is None:
+        return None, error
+    if is_newer_version(manifest.get("version", ""), current_version):
+        return manifest, None
+    return None, None
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def download_update(manifest, target_dir):
+    downloads = manifest.get("downloads") or {}
+    expected = (manifest.get("asset") or {}).get("sha256") or ""
+    last_error = None
+    for key in ("gitee", "github"):
+        url = downloads.get(key)
+        if not url:
+            continue
+        part_path = os.path.join(target_dir, "PhotoGenerator_update.exe.part")
+        try:
+            with _open_url(url, 30) as response, open(part_path, "wb") as out:
+                for chunk in iter(lambda: response.read(256 * 1024), b""):
+                    out.write(chunk)
+            if expected and sha256_of(part_path) != expected:
+                raise ValueError("更新包校验失败")
+            final_path = os.path.join(target_dir, "PhotoGenerator_update.exe")
+            os.replace(part_path, final_path)
+            return final_path
+        except Exception as exc:
+            last_error = exc
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+    raise last_error or RuntimeError("更新包地址缺失")
+
+def launch_update(new_exe_path):
+    if sys.platform != "win32":
+        raise RuntimeError("当前平台不支持自动替换，请手动下载")
+    exe_path = sys.executable
+    bat_path = os.path.join(tempfile.gettempdir(), "photo_generator_update.bat")
+    # 运行中的 exe 不能直接覆盖，交给批处理等进程退出后替换并重启
+    script = f"""@echo off
+setlocal enabledelayedexpansion
+set "target={exe_path.replace('%', '%%')}"
+set "source={new_exe_path.replace('%', '%%')}"
+set /a tries=0
+:wait
+move /y "%source%" "%target%" >nul 2>&1
+if errorlevel 1 (
+    set /a tries+=1
+    if !tries! geq 30 exit /b 1
+    timeout /t 1 /nobreak >nul
+    goto wait
+)
+start "" "%target%"
+del "%~f0"
+"""
+    with open(bat_path, "w", encoding="mbcs") as f:
+        f.write(script)
+    subprocess.Popen(
+        ["cmd", "/c", bat_path],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        close_fds=True,
+    )
 
 def open_directory(path, logger):
     abs_path = os.path.abspath(path)
@@ -728,6 +855,79 @@ class App:
         self.job = None
         self.run_btn.config(command=self.toggle_run)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.root.after(500, self.check_updates)
+
+    def _dispatch(self, func, *args):
+        try:
+            self.root.after(0, lambda: func(*args))
+        except tk.TclError:
+            pass
+
+    def check_updates(self):
+        threading.Thread(target=self._check_updates_worker, daemon=True).start()
+
+    def _check_updates_worker(self):
+        current = get_current_version()
+        manifest, error = find_available_update(current)
+        if manifest is None:
+            if error:
+                self.logger.warning(f"检查更新失败：{error}")
+            else:
+                self.logger.info(f"已是最新版本 {format_version(current)}")
+            return
+        self.logger.info(f"发现新版本 {manifest.get('version')}（当前 {format_version(current)}）")
+        self._dispatch(self.prompt_update, manifest)
+
+    def prompt_update(self, manifest):
+        downloads = manifest.get("downloads") or {}
+        if not getattr(sys, "frozen", False):
+            self.logger.info(
+                f"源码运行不自动替换，请手动下载：{downloads.get('gitee') or downloads.get('github')}"
+            )
+            return
+        if self.job and not self.job.cancel_event.is_set():
+            self.logger.warning("有处理任务正在运行，跳过本次自动更新")
+            return
+        notes = [line.strip() for line in str(manifest.get("notes", "")).splitlines() if line.strip()]
+        summary = "\n".join(notes[1:5])
+        message = (
+            f"当前版本：{format_version(get_current_version())}\n"
+            f"最新版本：{manifest.get('version')}\n\n{summary}\n\n现在下载并自动更新吗？"
+        )
+        if not messagebox.askyesno("发现新版本", message):
+            self.logger.info("已跳过本次更新")
+            return
+        threading.Thread(target=self._download_update_worker, args=(manifest,), daemon=True).start()
+
+    def _download_update_worker(self, manifest):
+        self.logger.info("正在下载更新包...")
+        try:
+            new_exe = download_update(manifest, tempfile.gettempdir())
+        except Exception as exc:
+            self.logger.error(f"更新下载失败：{exc}")
+            self._dispatch(self._offer_manual_download, manifest)
+            return
+        self.logger.success("更新包下载完成，正在重启安装")
+        self._dispatch(self._apply_update, new_exe)
+
+    def _offer_manual_download(self, manifest):
+        downloads = manifest.get("downloads") or {}
+        url = downloads.get("gitee") or downloads.get("github")
+        if not url:
+            return
+        if messagebox.askyesno("更新下载失败", "自动下载失败，是否打开下载页面手动更新？"):
+            try:
+                webbrowser.open(url)
+            except Exception:
+                self.logger.error(f"请手动访问：{url}")
+
+    def _apply_update(self, new_exe):
+        try:
+            launch_update(new_exe)
+        except Exception as exc:
+            self.logger.error(f"启动更新程序失败：{exc}")
+            return
+        self.on_close()
 
     def toggle_run(self):
         if self.job and not self.job.cancel_event.is_set():

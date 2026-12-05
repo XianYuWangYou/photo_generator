@@ -25,6 +25,7 @@
 - 支持自定义输入输出目录
 - 支持 JPG/JPEG/PNG/BMP/WEBP/HEIC/HEIF，可递归处理子目录
 - 输出同名文件自动追加序号，不覆盖原文件
+- 启动时自动检查新版本，确认后自动下载、校验并重启更新（源码运行只提示下载地址）
 
 ## 系统要求
 
@@ -61,7 +62,7 @@
 - 编译检查：`.\.venv\Scripts\python.exe -m py_compile main.py tools\release.py`
 ## 打包与发版
 
-- 打包：`tools\release.py --build-only`，产物为 `dist\PhotoGenerator.exe`。
+- 打包：`tools\release.py --build-only`，产物为 `dist\PhotoGenerator.exe`；`version.txt` 会一并打进 exe，供自动更新判断版本。
 - 发版：先 `tools\release.py --dry-run` 核对版本号，再 `tools\release.py`。脚本按提交信息自动判定 major/minor/patch，写入 `version.txt`、`update.json`，打标签并发布到 Gitee 与 GitHub。
 - 令牌：`.gitee_token`、`.github_token` 放仓库父目录（不要提交），或设置环境变量 `GITEE_TOKEN` / `GITHUB_TOKEN`。
 - 常用参数：`--skip-build` 复用已有 exe、`--no-push` 不推送、`--no-upload` 不发 Release、`--yes` 跳过确认。
@@ -91,7 +92,8 @@
 
 ## 隐私与数据
 
-- 所有照片只在本机读取和处理，程序不联网、不上传、不埋点、不收集任何数据
+- 所有照片只在本机读取和处理；除启动时的版本检查外不联网，不上传、不埋点、不收集任何数据
+- 版本检查只读取公开的 `update.json`（Gitee 优先、GitHub 兜底），不发送本机信息；源码运行时只提示下载，不替换文件
 - 配置只保存在本机 `config.json`；若配置文件损坏，会被重命名为 `config.json.bak` 并回退到默认设置
 - 单文件 exe 未做代码签名，首次运行可能被 Windows Defender / SmartScreen 拦截，选择「更多信息 → 仍要运行」即可；也可以直接用源码运行
 
