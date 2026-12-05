@@ -1,16 +1,16 @@
 {
   "name": "PhotoGenerator",
-  "version": "1.1.0",
-  "published_at": "2026-12-05T19:54:35+08:00",
-  "notes": "版本 1.1.0（2026-12-05）\n\n- feat: 新增自动更新模块，启动时检查版本并校验下载 [minor]\n- docs: 预览图改为完整窗口截图\n- chore: 清理仓库，补 .gitignore 规则并统一 Logo 命名与体积\n- fix: 发版脚本推送失败自动重试，清单无变化时跳过提交",
+  "version": "1.1.1",
+  "published_at": "2026-12-05T20:19:19+08:00",
+  "notes": "版本 1.1.1（2026-12-05）\n\n- fix: 打包瘦身，裁剪字体子集并排除未用插件",
   "asset": {
     "name": "PhotoGenerator.exe",
-    "size": 40195370,
-    "sha256": "5788774c77fd095296f1d2c128d6783ab395bdf0514787ea74064a357c81232d"
+    "size": 25555647,
+    "sha256": "83dc6b5905ff06ad24277e0a52f2b0e317a46f95403bd0c310fc4c2656b9b846"
   },
   "downloads": {
-    "gitee": "https://gitee.com/xianyuwangyou/photo_generator/releases/download/v1.1.0/PhotoGenerator.exe",
-    "github": "https://github.com/XianYuWangYou/photo_generator/releases/download/v1.1.0/PhotoGenerator.exe"
+    "gitee": "https://gitee.com/xianyuwangyou/photo_generator/releases/download/v1.1.1/PhotoGenerator.exe",
+    "github": "https://github.com/XianYuWangYou/photo_generator/releases/download/v1.1.1/PhotoGenerator.exe"
   },
   "manifest": {
     "gitee": "https://gitee.com/xianyuwangyou/photo_generator/raw/main/update.json",
