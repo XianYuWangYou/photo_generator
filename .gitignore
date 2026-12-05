@@ -3,6 +3,7 @@
 
 # VS Code 配置
 .vscode/
+.idea/
 
 # 各种目录
 input/
@@ -15,8 +16,16 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# 其他
+# 打包与运行时产物
 PhotoGenerator.spec
+Photo_Generator.spec
 main.spec
 config.json
 config.json.*
+*.tmp
+*.bak
+*.log
+
+# 系统与编辑器杂项
+Thumbs.db
+.DS_Store
