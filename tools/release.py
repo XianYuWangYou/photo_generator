@@ -388,21 +388,28 @@ def ensure_remote(name, url):
         git("remote", "add", name, url)
 
 
-def git_push(base_url, username, token, tag, branch):
+def git_push(base_url, username, token, tag, branch, attempts=3):
     url = with_credentials(base_url, username, token)
     refs = [f"refs/heads/{branch}:refs/heads/{branch}", f"refs/tags/{tag}:refs/tags/{tag}"]
-    proc = subprocess.run(
-        ["git", "push", url, *refs],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
-    if proc.returncode != 0:
+    detail = ""
+    # GitHub 在国内常被重置连接，单次失败就中断会留下半成品发布，所以重试
+    for attempt in range(1, attempts + 1):
+        proc = subprocess.run(
+            ["git", "push", url, *refs],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+        if proc.returncode == 0:
+            return
         detail = mask_tokens((proc.stderr or proc.stdout).strip(), {"token": token})
-        raise ReleaseError(f"推送失败：{detail}")
+        if attempt < attempts:
+            print(f"  推送失败，{attempt}/{attempts}，{attempt * 5} 秒后重试…", flush=True)
+            time.sleep(attempt * 5)
+    raise ReleaseError(f"推送失败：{detail}")
 
 
 def parse_args():
@@ -433,9 +440,9 @@ def main():
     blockers = dirty_blockers()
     tag_exists = tag in git("tag", "-l", tag).splitlines()
 
-    print("== 发版计划 ==")
-    print(f"  当前版本：{fmt_version(base_version)}")
-    print(f"  待发布版本：{version}（{reason}）")
+    print("== 发版计划 ==", flush=True)
+    print(f"  当前版本：{fmt_version(base_version)}", flush=True)
+    print(f"  待发布版本：{version}（{reason}）", flush=True)
     print(f"  待发布提交：{len(messages)} 条")
     print(f"  版本标签：{tag}（{'已存在' if tag_exists else '将新建'}）")
     print(f"  打包产物：{EXE_PATH}")
@@ -481,19 +488,23 @@ def main():
 
     if not args.no_commit:
         git("add", VERSION_FILE.name, MANIFEST_FILE.name)
-        git("commit", "-m", f"chore: 发布 {tag}")
-        print(f"已提交：chore: 发布 {tag}")
+        # 重跑时清单内容可能没变，git commit 会因无改动失败，这里直接跳过
+        if git("diff", "--cached", "--name-only").strip():
+            git("commit", "-m", f"chore: 发布 {tag}")
+            print(f"已提交：chore: 发布 {tag}")
+        else:
+            print("清单无变化，跳过提交")
 
     if not tag_exists:
         git("tag", "-a", tag, "-m", f"release {tag}")
-        print(f"已创建标签 {tag}")
+        print(f"已创建标签 {tag}", flush=True)
 
     if not args.no_push:
         git_push(f"https://gitee.com/{GITEE_REPO}.git", "oauth2", tokens["gitee"], tag, RELEASE_BRANCH)
-        print("已推送到 Gitee")
+        print("已推送到 Gitee", flush=True)
         ensure_remote("github", f"https://github.com/{GITHUB_REPO}.git")
         git_push(f"https://github.com/{GITHUB_REPO}.git", "x-access-token", tokens["github"], tag, RELEASE_BRANCH)
-        print("已推送到 GitHub")
+        print("已推送到 GitHub", flush=True)
 
     if not args.no_upload:
         gitee_release = gitee_publish(tokens["gitee"], tag, f"{APP_NAME} {tag}", notes)
