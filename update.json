@@ -1,0 +1,19 @@
+{
+  "name": "PhotoGenerator",
+  "version": "1.0.1",
+  "published_at": "2026-12-05T13:21:07+08:00",
+  "notes": "版本 1.0.1（2026-12-05）\n\n- refactor: 重构任务调度与路径约定，新增冒烟测试与 README 预览图\n- 优化EXIF解析：修复数据兼容性及模型名称提取\n- UI布局：调整按钮高度\n- 新增输出质量选项\n- 优化GUI布局：调整窗口宽度\n- 重构UI\n- 修复了一些bug\n- 优化GUI布局：缩小控件间距\n- 增加进度条、优化日志功能\n- 修改一些bug\n- 修改了一些bug\n- 重构代码结构\n- 优化图片处理和布局调整\n- 优化底部布局：居中品牌型号、精简参数样式并移除时间显示\n- 优化目录检查和错误处理\n- 删除LICENSE.txt文件\n- 精简README并更新品牌标识支持\n- 优化EXIF参数显示并添加焦距信息\n- 添加软件功能预览图并更新README\n- 优化路径处理兼容打包环境\n- 一些问题修复\n- Add .gitignore to exclude config.json\n- 优化UI布局和按钮图标\n- 添加GUI界面和配置文件功能\n- 改bug\n- 优化UI布局和品牌logo显示\n- 优化EXIF参数显示逻辑\n- chore: add .gitignore and remove unnecessary folders from tracking\n- 优化品牌logo显示逻辑\n- 删除测试图片\n- V1.0\n- 自定义输入输出文件夹\n- 添加品牌logo\n- 版本1\n- 。\n- 创建仓库",
+  "asset": {
+    "name": "PhotoGenerator.exe",
+    "size": 40717781,
+    "sha256": "f446957c99533ac95411e98d1e9d022544f73a285a1bca96c59404df087989ec"
+  },
+  "downloads": {
+    "gitee": "https://gitee.com/xianyuwangyou/photo_generator/releases/download/v1.0.1/PhotoGenerator.exe",
+    "github": "https://github.com/XianYuWangYou/photo_generator/releases/download/v1.0.1/PhotoGenerator.exe"
+  },
+  "manifest": {
+    "gitee": "https://gitee.com/xianyuwangyou/photo_generator/raw/main/update.json",
+    "github": "https://raw.githubusercontent.com/XianYuWangYou/photo_generator/main/update.json"
+  }
+}
