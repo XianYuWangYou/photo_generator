@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -29,6 +30,12 @@ ICON_PATH = ROOT / "data" / "app-icon.ico"
 DATA_DIR = ROOT / "data"
 # 打进 exe 的版本号来自构建目录，避免为打包提前改动仓库里的 version.txt
 BUILD_VERSION_FILE = ROOT / "build" / "version.txt"
+# 只把运行时用到的资源拷到这里再打包；字体做子集化，避免整包字库进 exe
+BUILD_DIR = ROOT / "build"
+STAGED_DATA_DIR = BUILD_DIR / "app-data"
+FONT_SOURCE = DATA_DIR / "fonts" / "等线.ttf"
+# 水印只画品牌名、相机型号和参数，ASCII + 拉丁 + 常用标点足够；不塞整块 CJK
+FONT_SUBSET_RANGES = "U+0020-007E,U+00A0-00FF,U+2000-206F,U+3000-303F,U+FF00-FFEF"
 
 GITEE_REPO = "xianyuwangyou/photo_generator"
 GITHUB_REPO = "XianYuWangYou/photo_generator"
@@ -153,6 +160,54 @@ def build_manifest(version, tag, exe_path, notes):
     }
 
 
+def clean_built_exe(path=None):
+    """删除本地打包产物；发布成功后调用，避免残留大体积 exe。"""
+    target = Path(path) if path else EXE_PATH
+    if not target.exists():
+        return False
+    target.unlink()
+    return True
+
+
+def clean_build_dir(path=None):
+    """删除 PyInstaller 中间缓存；发版成功后调用，可随时重建。"""
+    target = Path(path) if path else BUILD_DIR
+    if not target.exists():
+        return False
+    shutil.rmtree(target)
+    return True
+
+
+def subset_font(src, dst, ranges=FONT_SUBSET_RANGES):
+    """按字符集裁剪字体，16 MB 的整包字库可压到几十 KB。"""
+    try:
+        from fontTools import subset
+    except ImportError as exc:
+        raise ReleaseError("缺少 fonttools，请先执行 pip install fonttools") from exc
+    options = subset.Options()
+    options.layout_features = ["*"]
+    options.hinting = False
+    font = subset.load_font(str(src), options)
+    subsetter = subset.Subsetter(options=options)
+    subsetter.populate(unicodes=subset.parse_unicodes(ranges))
+    subsetter.subset(font)
+    subset.save_font(font, str(dst), options)
+
+
+def stage_data(target=None):
+    """收集运行时真正需要的资源到 build/app-data，供打包使用。"""
+    target = Path(target) if target else STAGED_DATA_DIR
+    if target.exists():
+        shutil.rmtree(target)
+    (target / "fonts").mkdir(parents=True)
+    for name in ("ico", "logos"):
+        shutil.copytree(DATA_DIR / name, target / name)
+    shutil.copy2(ICON_PATH, target / ICON_PATH.name)
+    if FONT_SOURCE.exists():
+        subset_font(FONT_SOURCE, target / "fonts" / FONT_SOURCE.name)
+    return target
+
+
 def build_command():
     return [
         sys.executable,
@@ -169,7 +224,12 @@ def build_command():
         "--icon",
         str(ICON_PATH),
         "--add-data",
-        f"{DATA_DIR}{os.pathsep}data",
+        f"{STAGED_DATA_DIR}{os.pathsep}data",
+        # 项目不支持 AVIF，Pillow 的 avif 插件会白占 4 MB
+        "--exclude-module",
+        "PIL.AvifImagePlugin",
+        "--exclude-module",
+        "PIL._avif",
         "--add-data",
         f"{BUILD_VERSION_FILE}{os.pathsep}.",
         "--collect-all",
@@ -191,8 +251,10 @@ def build_exe(version=None):
         if not VERSION_FILE.exists():
             raise ReleaseError(f"版本文件不存在：{VERSION_FILE}")
         version = VERSION_FILE.read_text(encoding="utf-8").strip()
-    (ROOT / "build").mkdir(exist_ok=True)
+    BUILD_DIR.mkdir(exist_ok=True)
     BUILD_VERSION_FILE.write_text(version + "\n", encoding="utf-8")
+    staged = stage_data()
+    print(f"已准备打包资源：{staged}", flush=True)
     cmd = build_command()
     print("执行打包：", " ".join(cmd))
     proc = subprocess.run(cmd, cwd=str(ROOT))
@@ -528,6 +590,12 @@ def main():
     print("== 发版完成 ==")
     print("  Gitee 下载：" + manifest["downloads"]["gitee"])
     print("  GitHub 下载：" + manifest["downloads"]["github"])
+
+    # 发布成功后清掉本地 exe：产物已上传，留着白占空间；失败时保留以便重试
+    if clean_built_exe():
+        print(f"已清理本地打包产物：{EXE_PATH}", flush=True)
+    if clean_build_dir():
+        print(f"已清理打包缓存：{BUILD_DIR}", flush=True)
     return 0
 
 

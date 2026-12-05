@@ -323,6 +323,35 @@ def run_cases(app, tmp):
         assert "--windowed" in cmd
         assert "--specpath" in cmd
         assert str(release.ENTRY_FILE).endswith("main.py")
+        assert str(release.EXE_PATH).endswith("PhotoGenerator.exe")
+
+    @check("发版成功后清理本地打包产物与缓存")
+    def _clean_exe():
+        release = importlib.import_module("tools.release")
+        fake = tmp / "PhotoGenerator.exe"
+        fake.write_bytes(b"fake")
+        assert release.clean_built_exe(fake) is True
+        assert not fake.exists()
+        assert release.clean_built_exe(fake) is False
+        fake_dir = tmp / "build_cache"
+        (fake_dir / "sub").mkdir(parents=True)
+        (fake_dir / "sub" / "x.txt").write_text("x", encoding="utf-8")
+        assert release.clean_build_dir(fake_dir) is True
+        assert not fake_dir.exists()
+        assert release.clean_build_dir(fake_dir) is False
+
+    @check("打包资源只含运行时所需，字体已子集化")
+    def _stage_data():
+        release = importlib.import_module("tools.release")
+        staged = release.stage_data(tmp / "app-data")
+        assert (staged / "app-icon.ico").exists()
+        assert (staged / "ico" / "browse.png").exists()
+        assert (staged / "logos").is_dir()
+        font = staged / "fonts" / release.FONT_SOURCE.name
+        assert font.exists()
+        assert font.stat().st_size < 200 * 1024
+        assert not (staged / "screenshot.png").exists()
+        assert not (staged / "demo-compare.jpg").exists()
 
     @check("README 引用的图片都存在")
     def _readme():

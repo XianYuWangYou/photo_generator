@@ -63,6 +63,7 @@
 ## 打包与发版
 
 - 打包：`tools\release.py --build-only`，产物为 `dist\PhotoGenerator.exe`；`version.txt` 会一并打进 exe，供自动更新判断版本。
+- 打包会先把 `data/` 里运行时需要的资源拷到 `build/app-data/`，并用 fonttools 裁剪字体、排除未使用的 AVIF 插件；发版成功后自动删除 `dist/` 里的 exe 和 `build/` 缓存。
 - 发版：先 `tools\release.py --dry-run` 核对版本号，再 `tools\release.py`。脚本按提交信息自动判定 major/minor/patch，写入 `version.txt`、`update.json`，打标签并发布到 Gitee 与 GitHub。
 - 令牌：`.gitee_token`、`.github_token` 放仓库父目录（不要提交），或设置环境变量 `GITEE_TOKEN` / `GITHUB_TOKEN`。
 - 常用参数：`--skip-build` 复用已有 exe、`--no-push` 不推送、`--no-upload` 不发 Release、`--yes` 跳过确认。
